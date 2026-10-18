@@ -1,6 +1,8 @@
 const { Server } = require('socket.io');
 const jwt = require('jsonwebtoken');
 const User = require('../models/userModel');
+const ExamSession = require('../models/examSessionModel');
+const AttendanceSession = require('../models/attendanceSessionModel');
 
 let io;
 
@@ -32,10 +34,34 @@ const initSocket = (server) => {
     io.on('connection', (socket) => {
         console.log(`[Socket] ${socket.user.role} connected: ${socket.user.firstName} ${socket.user.lastName}`);
 
-        socket.on('join-session', (sessionId) => {
-            socket.join(`session:${sessionId}`);
-            if (socket.user.role === 'teacher' || socket.user.email === '66025694@up.ac.th') {
-                socket.join(`teacher:${sessionId}`);
+        socket.on('join-session', async (sessionId) => {
+            if (!sessionId || typeof sessionId !== 'string') return;
+            const isPrivileged = socket.user.role === 'admin' || socket.user.role === 'dev' || socket.user.email === '66025694@up.ac.th';
+            if (socket.user.role !== 'teacher' && !isPrivileged) return;
+
+            try {
+                let isOwner = isPrivileged;
+                if (!isOwner) {
+                    const examSession = await ExamSession.findById(sessionId).select('createdBy').lean();
+                    if (examSession && examSession.createdBy && examSession.createdBy.toString() === socket.user._id.toString()) {
+                        isOwner = true;
+                    } else {
+                        const attSession = await AttendanceSession.findById(sessionId).select('createdBy category').populate('category', 'createdBy').lean();
+                        if (attSession) {
+                            const attOwner = attSession.createdBy?.toString() || attSession.category?.createdBy?.toString();
+                            if (attOwner === socket.user._id.toString()) {
+                                isOwner = true;
+                            }
+                        }
+                    }
+                }
+
+                if (isOwner) {
+                    socket.join(`session:${sessionId}`);
+                    socket.join(`teacher:${sessionId}`);
+                }
+            } catch (err) {
+                console.error('[Socket] join-session error:', err.message);
             }
         });
 

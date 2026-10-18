@@ -29,11 +29,11 @@ const buildStudentListQuery = (search = '') => {
 const getStudentCode = (email = '') => String(email).split('@')[0] || '';
 
 const escapeCsvValue = (value) => {
-    const stringValue = String(value ?? '');
-    if (/[",\n\r]/.test(stringValue)) {
-        return `"${stringValue.replace(/"/g, '""')}"`;
+    let stringValue = String(value ?? '');
+    if (/^[=+\-@\t\r]/.test(stringValue)) {
+        stringValue = `'${stringValue}`;
     }
-    return stringValue;
+    return `"${stringValue.replace(/"/g, '""')}"`;
 };
 
 const getEffectiveRole = (user) => (

@@ -1,9 +1,29 @@
 const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
+const jwt = require('jsonwebtoken');
 
-// Helper to extract JWT token for authenticated routes to avoid NAT IP blocking
+// Helper to extract verified user ID from JWT token for authenticated routes to avoid NAT IP blocking
 const getAuthKey = (req) => {
-    if (req.headers && req.headers.authorization && req.headers.authorization.startsWith('Bearer ')) {
-        return req.headers.authorization;
+    if (req.headers && typeof req.headers.authorization === 'string' && req.headers.authorization.startsWith('Bearer ')) {
+        const token = req.headers.authorization.split(' ')[1];
+        if (token) {
+            try {
+                const decoded = jwt.verify(token, process.env.JWT_SECRET);
+                if (decoded && decoded.id) {
+                    return `user_${decoded.id}`;
+                }
+            } catch (_) {
+                // If unverified/invalid token, fallback to IP to prevent rate limit bypass
+                return ipKeyGenerator(req.ip);
+            }
+        }
+    }
+    return ipKeyGenerator(req.ip);
+};
+
+// Auth key by IP + email helper
+const getAuthEmailKey = (req) => {
+    if (req.body && typeof req.body.email === 'string' && req.body.email.trim()) {
+        return `${ipKeyGenerator(req.ip)}_${req.body.email.toLowerCase().trim()}`;
     }
     return ipKeyGenerator(req.ip);
 };
@@ -16,12 +36,7 @@ const authLimiter = rateLimit({
     message: { message: 'Too many attempts, please try again after 15 minutes' },
     standardHeaders: true,
     legacyHeaders: false,
-    keyGenerator: (req) => {
-        if (req.body && req.body.email) {
-            return `${ipKeyGenerator(req.ip)}_${req.body.email.toLowerCase().trim()}`;
-        }
-        return ipKeyGenerator(req.ip);
-    }
+    keyGenerator: getAuthEmailKey
 });
 
 // General API — covers all /api/* endpoints globally
@@ -67,4 +82,4 @@ const gradingLimiter = rateLimit({
     keyGenerator: getAuthKey,
 });
 
-module.exports = { authLimiter, apiLimiter, mutationLimiter, cheatLogLimiter, gradingLimiter };
+module.exports = { authLimiter, apiLimiter, mutationLimiter, cheatLogLimiter, gradingLimiter, getAuthKey, getAuthEmailKey };

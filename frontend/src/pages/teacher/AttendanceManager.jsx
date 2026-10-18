@@ -362,7 +362,11 @@ export default function AttendanceManager({ categoryId, categoryStudents = [] })
         
         const csvContent = [
             headers.join(','),
-            ...rows.map(row => row.map(val => `"${String(val).replace(/"/g, '""')}"`).join(','))
+            ...rows.map(row => row.map(val => {
+                let s = String(val ?? '');
+                if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+                return `"${s.replace(/"/g, '""')}"`;
+            }).join(','))
         ].join('\n');
         
         const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });

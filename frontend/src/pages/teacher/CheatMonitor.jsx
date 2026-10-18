@@ -8,6 +8,7 @@ import {
     Search, SortAsc, CheckCircle, Clock
 } from 'lucide-react';
 import { getSocket } from '../../config/socket';
+import { sanitizeHtml } from '../../utils/sanitizeHtml';
 
 const EVENT_CONFIG = {
     tab_switch: { label: 'สลับแท็บ', color: '#ef4444', bg: '#fef2f2', icon: Monitor },
@@ -716,7 +717,7 @@ const CheatMonitor = () => {
                                                     </div>
                                                     <div 
                                                         className="prose prose-sm max-w-none text-gray-800 mb-3"
-                                                        dangerouslySetInnerHTML={{ __html: q.prompt }}
+                                                        dangerouslySetInnerHTML={{ __html: sanitizeHtml(q.prompt) }}
                                                     />
 
                                                     <div className="space-y-2 text-sm">

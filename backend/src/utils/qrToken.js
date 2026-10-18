@@ -81,18 +81,27 @@ function verifyQRToken(token, secret) {
         return { valid: false, error: 'Token expired' };
     }
 
+    // Safe constant-time comparison helper
+    const safeEqual = (a, b) => {
+        if (typeof a !== 'string' || typeof b !== 'string') return false;
+        const bufA = Buffer.from(a);
+        const bufB = Buffer.from(b);
+        if (bufA.length !== bufB.length) return false;
+        return crypto.timingSafeEqual(bufA, bufB);
+    };
+
     // Verify signature — check both base64url (compact) and hex (legacy)
     const payload = `${examId}:${nonce}:${exp}`;
     const hmac = crypto.createHmac('sha256', secret).update(payload);
 
     const expectedBase64 = hmac.digest('base64url').slice(0, 22);
-    if (sig === expectedBase64) {
+    if (safeEqual(sig, expectedBase64)) {
         return { valid: true };
     }
 
     // Legacy hex format fallback
     const expectedHex = crypto.createHmac('sha256', secret).update(payload).digest('hex');
-    if (sig === expectedHex) {
+    if (safeEqual(sig, expectedHex)) {
         return { valid: true };
     }
 

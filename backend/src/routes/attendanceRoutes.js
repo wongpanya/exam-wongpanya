@@ -26,7 +26,7 @@ router.route('/category/:categoryId')
     .get(protect, teacher, getAttendanceSessions);
 
 router.route('/:id')
-    .get(protect, getAttendanceSessionById)
+    .get(protect, teacher, getAttendanceSessionById)
     .put(protect, teacher, mutationLimiter, updateAttendanceSession)
     .delete(protect, teacher, mutationLimiter, deleteAttendanceSession);
 

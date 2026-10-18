@@ -546,7 +546,7 @@ const addStudentToCategoryManual = asyncHandler(async (req, res) => {
     }
 
     // Find student. We support email, prefix (student ID in email), firstName, lastName, phoneNumber
-    const searchRegex = new RegExp(searchQuery.trim(), 'i');
+    const searchRegex = new RegExp(escapeRegex(searchQuery.trim()), 'i');
     const student = await User.findOne({
         role: 'student',
         $or: [

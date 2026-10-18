@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import api from '../../config/api';
 import { useDialog } from '../../components/DialogProvider';
+import { sanitizeHtml } from '../../utils/sanitizeHtml';
 import { ArrowLeft, Clock, FileText, CheckCircle, Pencil, Play, History, Users, Shield, TrendingUp, ChevronRight, Trash2, ListChecks } from 'lucide-react';
 
 const ExamDetail = () => {
@@ -225,7 +226,7 @@ const ExamDetail = () => {
                                 </h3>
                                 <div 
                                     className="prose prose-sm max-w-none text-gray-900"
-                                    dangerouslySetInnerHTML={{ __html: q.prompt }}
+                                    dangerouslySetInnerHTML={{ __html: sanitizeHtml(q.prompt) }}
                                 />
                             </div>
                             <span className="text-xs bg-gray-100 text-gray-600 px-2 py-1 rounded-full whitespace-nowrap ml-2">

@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import api from '../../config/api';
 import { useDialog } from '../../components/DialogProvider';
 import useAntiCheat, { enterFullscreen, exitFullscreen, isMobileOrTabletDevice } from '../../hooks/useAntiCheat';
+import { sanitizeHtml } from '../../utils/sanitizeHtml';
 import { 
     Clock, 
     Send, 
@@ -878,7 +879,7 @@ const TakeExam = () => {
                             <div className="mb-5">
                                 <div
                                     className="text-base sm:text-lg text-gray-900 font-medium leading-relaxed"
-                                    dangerouslySetInnerHTML={{ __html: q.prompt }}
+                                    dangerouslySetInnerHTML={{ __html: sanitizeHtml(q.prompt) }}
                                 />
                             </div>
 

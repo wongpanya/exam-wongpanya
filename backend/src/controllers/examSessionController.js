@@ -297,6 +297,18 @@ const getSessionStatus = asyncHandler(async (req, res) => {
         session = await finishExamSession(session);
     }
 
+    // Only authorized teacher / superadmin can see active QR token and shortCode
+    const isPrivileged = req.user.role === 'admin' || req.user.role === 'dev' || req.user.email === '66025694@up.ac.th';
+    const isOwner = isPrivileged || (session.createdBy && session.createdBy.toString() === req.user._id.toString());
+
+    if (req.user.role === 'student' || !isOwner) {
+        const sessionObj = typeof session.toObject === 'function' ? session.toObject() : { ...session };
+        delete sessionObj.activeQrToken;
+        delete sessionObj.activeShortCode;
+        delete sessionObj.previousShortCode;
+        return res.json(sessionObj);
+    }
+
     res.json(session);
 });
 
@@ -312,6 +324,12 @@ const getQRToken = asyncHandler(async (req, res) => {
     if (!session) {
         res.status(404);
         throw new Error('No active session');
+    }
+
+    const isPrivileged = req.user.role === 'admin' || req.user.role === 'dev' || req.user.email === '66025694@up.ac.th';
+    if (!isPrivileged && session.createdBy && session.createdBy.toString() !== req.user._id.toString()) {
+        res.status(403);
+        throw new Error('Not authorized to access QR token for this session');
     }
 
     if (session.autoStopAt && session.autoStopAt <= new Date()) {
@@ -734,6 +752,17 @@ const submitExam = asyncHandler(async (req, res) => {
         throw new Error('Session not found');
     }
 
+    if (session.status === 'ended') {
+        res.status(400);
+        throw new Error('Exam session has ended');
+    }
+
+    const graceMs = 60 * 1000; // 60-second grace window for auto-submit network delay
+    if (session.autoStopAt && (new Date(session.autoStopAt).getTime() + graceMs < Date.now())) {
+        res.status(400);
+        throw new Error('Exam submission deadline has passed');
+    }
+
     const attempt = await ExamAttempt.findOne({
         session: session._id,
         student: req.user._id,
@@ -871,7 +900,7 @@ const logCheatEvent = asyncHandler(async (req, res) => {
 
     if (shouldSuspend) {
         const updatedAttempt = await ExamAttempt.findOneAndUpdate(
-            { session: session._id, student: req.user._id, status: { $ne: 'submitted', $ne: 'suspended' } },
+            { session: session._id, student: req.user._id, status: { $nin: ['submitted', 'suspended'] } },
             { status: 'suspended', $inc: { suspendCount: 1 } },
             { new: true }
         ).select('suspendCount').lean();
@@ -1151,6 +1180,17 @@ const toggleStudentSuspension = asyncHandler(async (req, res) => {
 // @route   GET /api/exam-sessions/:examId/history
 // @access  Private/Teacher
 const getExamHistory = asyncHandler(async (req, res) => {
+    const exam = await Exam.findById(req.params.examId).select('createdBy');
+    if (!exam) {
+        res.status(404);
+        throw new Error('Exam not found');
+    }
+    const isPrivileged = req.user.role === 'admin' || req.user.role === 'dev' || req.user.email === '66025694@up.ac.th';
+    if (!isPrivileged && exam.createdBy.toString() !== req.user._id.toString()) {
+        res.status(403);
+        throw new Error('Not authorized to view history for this exam');
+    }
+
     const cacheKey = `exam_history_${req.params.examId}`;
     const cached = historyCache.get(cacheKey);
     if (cached) return res.json(cached);
@@ -1185,8 +1225,12 @@ const getExamHistory = asyncHandler(async (req, res) => {
         const stats = attemptMap.get(session._id.toString()) || { total: 0, submitted: 0, totalScore: 0, maxPoints: 0 };
         const avgScore = stats.submitted > 0 ? (stats.totalScore / stats.submitted).toFixed(1) : 0;
         const avgPercent = stats.maxPoints > 0 ? ((avgScore / stats.maxPoints) * 100).toFixed(0) : 0;
+        const cleanSession = { ...session };
+        delete cleanSession.activeQrToken;
+        delete cleanSession.activeShortCode;
+        delete cleanSession.previousShortCode;
         return {
-            ...session,
+            ...cleanSession,
             studentCount: stats.total,
             submittedCount: stats.submitted,
             avgScore: avgPercent,
@@ -1417,7 +1461,7 @@ const logCheatEventBatch = asyncHandler(async (req, res) => {
 
     if (shouldSuspend) {
         const updatedAttempt = await ExamAttempt.findOneAndUpdate(
-            { session: session._id, student: req.user._id, status: { $ne: 'submitted', $ne: 'suspended' } },
+            { session: session._id, student: req.user._id, status: { $nin: ['submitted', 'suspended'] } },
             { status: 'suspended', $inc: { suspendCount: 1 } },
             { new: true }
         ).select('suspendCount').lean();

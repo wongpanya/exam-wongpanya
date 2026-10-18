@@ -11,7 +11,7 @@ const QR_SECRET = process.env.QR_SECRET || process.env.JWT_SECRET || 'qr-secret-
 // Helper to emit live check-ins
 const emitCheckIn = (sessionId, record) => {
     try {
-        getIO().to(`session:${sessionId}`).emit('student-checked-in', record);
+        getIO().to(`teacher:${sessionId}`).to(`session:${sessionId}`).emit('student-checked-in', record);
     } catch (e) {
         console.warn('Socket emit failed for attendance:', e.message);
     }
@@ -96,14 +96,16 @@ const getAttendanceSessionById = asyncHandler(async (req, res) => {
     }
 
     // Owner/User check
-    const isTeacher = req.user.role === 'teacher' || req.user.email === '66025694@up.ac.th';
-    const isStudent = req.user.role === 'student';
+    if (req.user.role === 'student') {
+        res.status(403);
+        throw new Error('ไม่มีสิทธิ์เข้าถึงข้อมูลส่วนนี้');
+    }
 
-    if (isTeacher) {
-        if (session.category.createdBy.toString() !== req.user._id.toString() && req.user.email !== '66025694@up.ac.th') {
-            res.status(403);
-            throw new Error('ไม่มีสิทธิ์เข้าถึงข้อมูลส่วนนี้');
-        }
+    const isPrivileged = req.user.role === 'admin' || req.user.role === 'dev' || req.user.email === '66025694@up.ac.th';
+    const ownerId = session.category?.createdBy?.toString() || session.createdBy?.toString();
+    if (!isPrivileged && ownerId !== req.user._id.toString()) {
+        res.status(403);
+        throw new Error('ไม่มีสิทธิ์เข้าถึงข้อมูลส่วนนี้');
     }
 
     res.json(session);
@@ -165,6 +167,12 @@ const rotateAttendanceCode = asyncHandler(async (req, res) => {
     if (!session) {
         res.status(404);
         throw new Error('ไม่พบการเช็คชื่อนี้');
+    }
+
+    const isPrivileged = req.user.role === 'admin' || req.user.role === 'dev' || req.user.email === '66025694@up.ac.th';
+    if (!isPrivileged && session.createdBy.toString() !== req.user._id.toString()) {
+        res.status(403);
+        throw new Error('ไม่มีสิทธิ์เข้าถึงข้อมูลส่วนนี้');
     }
 
     if (session.status !== 'active') {

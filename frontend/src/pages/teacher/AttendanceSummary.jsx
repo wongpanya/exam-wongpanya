@@ -194,7 +194,11 @@ export default function AttendanceSummary() {
         
         const csvContent = [
             headers.join(','),
-            ...rows.map(row => row.map(val => `"${String(val).replace(/"/g, '""')}"`).join(','))
+            ...rows.map(row => row.map(val => {
+                let s = String(val ?? '');
+                if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+                return `"${s.replace(/"/g, '""')}"`;
+            }).join(','))
         ].join('\n');
         
         // Prepended \uFEFF Byte Order Mark

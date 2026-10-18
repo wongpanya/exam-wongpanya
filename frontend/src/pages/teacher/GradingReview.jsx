@@ -22,6 +22,7 @@ import {
     XCircle,
 } from 'lucide-react';
 import api from '../../config/api';
+import { sanitizeHtml } from '../../utils/sanitizeHtml';
 
 const STATUS_STYLES = {
     pending: 'bg-amber-100 text-amber-800 border-amber-200',
@@ -459,7 +460,7 @@ const GradingReview = () => {
                                         <p className="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-1">คำถาม</p>
                                         <div
                                             className="prose prose-sm max-w-none text-gray-900"
-                                            dangerouslySetInnerHTML={{ __html: q.prompt || '' }}
+                                            dangerouslySetInnerHTML={{ __html: sanitizeHtml(q.prompt || '') }}
                                         />
                                     </div>
 
@@ -642,7 +643,7 @@ const GradingReview = () => {
                                 </div>
                                 <div
                                     className="prose prose-sm max-w-none text-gray-900"
-                                    dangerouslySetInnerHTML={{ __html: question?.prompt || '' }}
+                                    dangerouslySetInnerHTML={{ __html: sanitizeHtml(question?.prompt || '') }}
                                 />
                             </div>
                             <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-4">

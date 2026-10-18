@@ -228,15 +228,19 @@ const createTestSession = asyncHandler(async (req, res) => {
     let finalDuration = Number(durationMin) || 30;
 
     if (testExamId) {
-        const exam = await TestExam.findById(testExamId);
-        if (exam) {
-            finalQuestions = exam.questions;
-            finalTitle = title || exam.title;
-            finalDescription = description !== undefined ? description : exam.description;
-            finalDuration = Number(durationMin) || exam.durationMin || 30;
-            exam.sessionCount += 1;
-            await exam.save();
+        const isPrivileged = req.user.role === 'admin' || req.user.role === 'dev' || req.user.email === '66025694@up.ac.th';
+        const query = isPrivileged ? { _id: testExamId } : { _id: testExamId, createdBy: req.user._id };
+        const exam = await TestExam.findOne(query);
+        if (!exam) {
+            res.status(404);
+            throw new Error('ไม่พบชุดข้อสอบนี้ หรือคุณไม่มีสิทธิ์เข้าถึง');
         }
+        finalQuestions = exam.questions;
+        finalTitle = title || exam.title;
+        finalDescription = description !== undefined ? description : exam.description;
+        finalDuration = Number(durationMin) || exam.durationMin || 30;
+        exam.sessionCount += 1;
+        await exam.save();
     }
 
     if (!finalQuestions || !Array.isArray(finalQuestions) || finalQuestions.length === 0) {
@@ -247,6 +251,11 @@ const createTestSession = asyncHandler(async (req, res) => {
     if (!modelsToCompare || !Array.isArray(modelsToCompare) || modelsToCompare.length === 0) {
         res.status(400);
         throw new Error('กรุณาเลือกโมเดล AI อย่างน้อย 1 โมเดล');
+    }
+
+    if (modelsToCompare.length > 5) {
+        res.status(400);
+        throw new Error('สามารถเปรียบเทียบโมเดล AI ได้สูงสุด 5 โมเดลต่อหนึ่งห้องสอบ');
     }
 
     const shortCode = await generateShortCode();
@@ -357,6 +366,28 @@ const submitTestExam = asyncHandler(async (req, res) => {
         throw new Error('ห้องสอบจำลองนี้ถูกปิดแล้ว หรือหมดเวลาทำข้อสอบแล้ว');
     }
 
+    if (!answers || !Array.isArray(answers)) {
+        res.status(400);
+        throw new Error('รูปแบบคำตอบไม่ถูกต้อง');
+    }
+
+    if (answers.length > 50) {
+        res.status(400);
+        throw new Error('จำนวนคำตอบเกินขนาดที่กำหนด');
+    }
+
+    for (const a of answers) {
+        if (typeof a.selectedAnswer === 'string' && a.selectedAnswer.length > 12000) {
+            res.status(400);
+            throw new Error('ความยาวของคำตอบเกิน 12,000 ตัวอักษร');
+        }
+    }
+
+    if (session.submittedCount >= 500) {
+        res.status(400);
+        throw new Error('ห้องสอบนี้มีผู้ส่งคำตอบครบจำนวนสูงสุดแล้ว (500 คน)');
+    }
+
     const existingAttempt = await TestExamAttempt.findOne({ session: session._id, student: req.user._id });
     if (existingAttempt) {
         res.status(409);
@@ -408,9 +439,16 @@ const getStudentAttemptStatus = asyncHandler(async (req, res) => {
         throw new Error('ไม่พบข้อมูลการส่งข้อสอบนี้');
     }
 
-    if (String(attempt.student) !== String(req.user._id) && req.user.role !== 'teacher' && req.user.role !== 'admin') {
-        res.status(403);
-        throw new Error('คุณไม่มีสิทธิ์ดูผลการสอบนี้');
+    const isStudent = String(attempt.student) === String(req.user._id);
+    if (!isStudent) {
+        const isPrivileged = req.user.role === 'admin' || req.user.role === 'dev' || req.user.email === '66025694@up.ac.th';
+        if (!isPrivileged) {
+            const session = await TestExamSession.findById(sessionId).select('createdBy').lean();
+            if (!session || String(session.createdBy) !== String(req.user._id)) {
+                res.status(403);
+                throw new Error('คุณไม่มีสิทธิ์ดูผลการสอบนี้');
+            }
+        }
     }
 
     res.json({

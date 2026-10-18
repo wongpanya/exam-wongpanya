@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import api from '../../config/api';
+import { sanitizeHtml } from '../../utils/sanitizeHtml';
 import {
     Clock,
     CheckCircle2,
@@ -326,7 +327,7 @@ const StudentTakeTestExam = () => {
                             {/* Prompt HTML */}
                             <div
                                 className="prose prose-sm max-w-none text-gray-800 leading-relaxed"
-                                dangerouslySetInnerHTML={{ __html: q.prompt }}
+                                dangerouslySetInnerHTML={{ __html: sanitizeHtml(q.prompt) }}
                             />
 
                             {/* Question Input Types */}

@@ -81,17 +81,23 @@ const ExamAttempts = () => {
             const submittedAt = a.submittedAt ? new Date(a.submittedAt).toLocaleString('th-TH') : '-';
             const answeredCount = a.answers ? a.answers.filter(ans => ans.selectedAnswer && ans.selectedAnswer.trim() !== '').length : 0;
             
+            const safeCell = (val) => {
+                let s = String(val ?? '');
+                if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+                return `"${s.replace(/"/g, '""')}"`;
+            };
+
             const baseRow = [
-                `"${a.student?.firstName || ''}"`,
-                `"${a.student?.lastName || ''}"`,
-                `"${a.student?.email || ''}"`,
-                `"${statusText}"`,
+                safeCell(a.student?.firstName || ''),
+                safeCell(a.student?.lastName || ''),
+                safeCell(a.student?.email || ''),
+                safeCell(statusText),
                 a.score !== null ? a.score : '-',
                 a.totalPoints,
                 answeredCount,
-                `"${startedAt}"`,
-                `"${submittedAt}"`,
-                `"${duration}"`
+                safeCell(startedAt),
+                safeCell(submittedAt),
+                safeCell(duration)
             ];
 
             // Add question answers (1 for correct, 0 for incorrect, - for unanswered)
