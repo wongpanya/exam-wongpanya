@@ -8,6 +8,7 @@ const {
     isScoreFinal,
     recalculateAttemptScores,
 } = require('../src/services/grading/attemptScoreService');
+const { buildManualInsertDoc } = require('../src/services/grading/gradingService');
 const { questionSchema } = require('../src/schemas/examSchemas');
 const { manualScoreSchema } = require('../src/schemas/gradingSchemas');
 
@@ -122,4 +123,44 @@ test('manual score schema bounds the score and rejects unknown fields', () => {
     assert.equal(manualScoreSchema.safeParse({ score: -1 }).success, false);
     assert.equal(manualScoreSchema.safeParse({ score: 'x' }).success, false);
     assert.equal(manualScoreSchema.safeParse({ score: 1, finalScore: 9 }).success, false);
+});
+
+const insertDoc = selectedAnswer => buildManualInsertDoc({
+    attempt: { _id: 'att1' },
+    exam: { _id: 'exam1', createdBy: 'teacher1' },
+    question: { questionId: 'q2', prompt: 'Explain', points: 5 },
+    answer: selectedAnswer === undefined ? undefined : { questionId: 'q2', selectedAnswer },
+    requestedBy: 'student1',
+    trigger: 'automatic',
+});
+
+test('answered manual question is queued for the teacher with no score', () => {
+    const doc = insertDoc('my essay');
+    assert.equal(doc.status, 'pending');
+    assert.equal(doc.gradingMode, 'manual');
+    assert.equal(doc.finalScore, undefined);
+    assert.equal(doc.requestSnapshot.studentAnswer, 'my essay');
+});
+
+test('blank, whitespace-only and missing manual answers are auto-scored 0', () => {
+    for (const answer of ['', '   \n ', undefined]) {
+        const doc = insertDoc(answer);
+        assert.equal(doc.status, 'completed');
+        assert.equal(doc.finalScore, 0);
+        assert.equal(doc.teacherScore, undefined, 'auto zero is not a teacher score');
+        assert.equal(doc.rulesDecisions[0].rule, 'blank-answer-auto-zero');
+        // A teacher-edit later is still valid: it only needs gradingMode manual.
+        assert.equal(doc.gradingMode, 'manual');
+    }
+});
+
+test('auto-zero blank answer counts as graded: attempt completes without teacher action', async () => {
+    const attempt = await recalc({
+        questions: [radio, manualQ],
+        answers: [{ questionId: 'q1', selectedAnswer: 'a' }, { questionId: 'q2', selectedAnswer: '' }],
+        results: [{ questionId: 'q2', gradingMode: 'manual', status: 'completed', finalScore: 0, teacherScore: null }],
+    });
+    assert.equal(attempt.gradingStatus, 'completed');
+    assert.equal(attempt.finalScore, 2);
+    assert.equal(attempt.teacherScore, null);
 });

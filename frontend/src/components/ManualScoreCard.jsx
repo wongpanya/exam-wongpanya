@@ -24,6 +24,8 @@ const ManualScoreCard = ({
     const max = isFiniteNumber(gradingResult?.maxScore) ? gradingResult.maxScore : maxScore;
     const currentScore = isFiniteNumber(gradingResult?.finalScore) ? gradingResult.finalScore : null;
     const isScored = currentScore !== null;
+    const isAutoZero = gradingResult?.status === 'completed'
+        && (gradingResult?.rulesDecisions || []).some(item => item.rule === 'blank-answer-auto-zero');
 
     const [score, setScore] = useState(isScored ? String(currentScore) : '');
     const [reason, setReason] = useState('');
@@ -84,6 +86,11 @@ const ManualScoreCard = ({
                 </span>
             </div>
 
+            {isAutoZero && (
+                <div className="rounded bg-amber-50 p-2 text-xs leading-5 text-amber-800 border border-amber-200">
+                    นักศึกษาไม่ได้ตอบข้อนี้ ระบบจึงให้ 0 คะแนนอัตโนมัติ — แก้คะแนนได้ที่นี่
+                </div>
+            )}
             {error && <div className="rounded bg-red-50 p-2 text-xs text-red-700 border border-red-200" role="alert">{error}</div>}
             {notice && <div className="rounded bg-green-50 p-2 text-xs text-green-800 border border-green-200" role="status">{notice}</div>}
 

@@ -38,6 +38,39 @@ const buildGradeRequest = (question, studentAnswer) => validateGradeRequest({
     language: question.aiGrading.language || 'th',
 });
 
+const isBlankAnswer = answer => !String(answer ?? '').trim();
+
+// Insert-only fields for a teacher-graded answer. A blank answer is scored 0 automatically
+// (status "completed", no teacher score); the teacher can still change it later via manual-score.
+const buildManualInsertDoc = ({ attempt, exam, question, answer, requestedBy, trigger }) => {
+    const studentAnswer = String(answer?.selectedAnswer || '');
+    const doc = {
+        attempt: attempt._id,
+        exam: exam._id,
+        questionId: question.questionId,
+        gradingMode: 'manual',
+        credentialOwner: exam.createdBy,
+        maxScore: question.points,
+        requestSnapshot: { question: question.prompt, studentAnswer, maxScore: question.points },
+        requestedBy,
+        trigger,
+        status: 'pending',
+    };
+    if (isBlankAnswer(studentAnswer)) {
+        Object.assign(doc, {
+            status: 'completed',
+            finalScore: 0,
+            gradedAt: new Date(),
+            rulesDecisions: [{
+                rule: 'blank-answer-auto-zero',
+                action: 'auto-score-zero',
+                reason: 'The student left this answer blank, so it was scored 0 automatically. A teacher can change the score.',
+            }],
+        });
+    }
+    return doc;
+};
+
 const prepareAttemptGrading = async (attemptId, { requestedBy = null, trigger = 'automatic' } = {}) => {
     const attempt = await ExamAttempt.findById(attemptId);
     if (!attempt) throw new GradingError('Attempt not found', { code: 'ATTEMPT_NOT_FOUND', statusCode: 404 });
@@ -71,30 +104,13 @@ const prepareAttemptGrading = async (attemptId, { requestedBy = null, trigger = 
         resultIds.push(result._id);
     }
 
-    // Teacher-graded essays: create an unscored placeholder so they show up in the grading queue.
+    // Teacher-graded essays: create a placeholder so they show up in the grading queue (blank answers auto-score 0).
     // These are never picked up by the AI worker (see gradingMode filter in claim/worker).
     for (const question of exam.questions.filter(isManualQuestion)) {
         const answer = getAnswer(attempt, question.questionId);
         const result = await GradingResult.findOneAndUpdate(
             { attempt: attempt._id, questionId: question.questionId },
-            {
-                $setOnInsert: {
-                    attempt: attempt._id,
-                    exam: exam._id,
-                    questionId: question.questionId,
-                    gradingMode: 'manual',
-                    credentialOwner: exam.createdBy,
-                    maxScore: question.points,
-                    requestSnapshot: {
-                        question: question.prompt,
-                        studentAnswer: String(answer?.selectedAnswer || ''),
-                        maxScore: question.points,
-                    },
-                    requestedBy,
-                    trigger,
-                    status: 'pending',
-                },
-            },
+            { $setOnInsert: buildManualInsertDoc({ attempt, exam, question, answer, requestedBy, trigger }) },
             { upsert: true, returnDocument: 'after' }
         );
         resultIds.push(result._id);
@@ -548,6 +564,7 @@ const benchmarkAdHoc = async (rawRequest, {
 
 module.exports = {
     buildGradeRequest,
+    buildManualInsertDoc,
     prepareAttemptGrading,
     claimGradingResult,
     processClaimedResult,
