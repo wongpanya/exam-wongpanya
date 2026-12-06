@@ -15,7 +15,7 @@ const gradingReviewLogSchema = new mongoose.Schema({
     questionId: { type: String, required: true },
     action: {
         type: String,
-        enum: ['confirmed', 'adjusted', 'regrade-requested', 'regrade-completed'],
+        enum: ['confirmed', 'adjusted', 'regrade-requested', 'regrade-completed', 'manual-scored'],
         required: true,
     },
     before: { type: scoreSnapshotSchema, required: true },

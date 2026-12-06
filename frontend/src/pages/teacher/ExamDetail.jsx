@@ -3,7 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import api from '../../config/api';
 import { useDialog } from '../../components/DialogProvider';
 import { sanitizeHtml } from '../../utils/sanitizeHtml';
-import { ArrowLeft, Clock, FileText, CheckCircle, Pencil, Play, History, Users, Shield, TrendingUp, ChevronRight, Trash2, ListChecks } from 'lucide-react';
+import { ArrowLeft, Clock, FileText, CheckCircle, Pencil, Play, History, Users, Shield, TrendingUp, ChevronRight, Trash2, ListChecks, UserCheck } from 'lucide-react';
 
 const ExamDetail = () => {
     const { id } = useParams();
@@ -234,7 +234,21 @@ const ExamDetail = () => {
                             </span>
                         </div>
 
-                        {q.type === 'text' && q.gradingMode === 'ai' ? (
+                        {q.type === 'text' && q.gradingMode === 'manual' ? (
+                            <div className="space-y-2 ml-2">
+                                <p className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">
+                                    <UserCheck size={13} /> อัตนัย · อาจารย์ตรวจเอง
+                                </p>
+                                {q.correctAnswer?.trim() && (
+                                    <div>
+                                        <p className="text-sm font-semibold text-gray-700 mb-1">แนวคำตอบ / เกณฑ์ให้คะแนน</p>
+                                        <p className="text-sm text-gray-700 bg-green-50 border border-green-100 rounded-lg p-3 whitespace-pre-wrap">
+                                            {q.correctAnswer}
+                                        </p>
+                                    </div>
+                                )}
+                            </div>
+                        ) : q.type === 'text' && q.gradingMode === 'ai' ? (
                             <div className="space-y-4 ml-2">
                                 <div>
                                     <p className="text-sm font-semibold text-gray-700 mb-2">Ground Truth</p>

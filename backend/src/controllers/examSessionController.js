@@ -18,6 +18,7 @@ const {
 } = require('../utils/antiCheatPolicy');
 const { getIO } = require('../config/socket');
 const { prepareAttemptGrading } = require('../services/grading/gradingService');
+const { isScoreFinal } = require('../services/grading/attemptScoreService');
 const { wakeGradingWorker } = require('../services/grading/gradingWorker');
 const { examCache, attemptsCache, cheatLogCache, historyCache } = require('../utils/cache');
 const { getLatestSession, invalidateSessionCache } = require('../utils/sessionCache');
@@ -656,7 +657,7 @@ const getAttempt = asyncHandler(async (req, res) => {
     delete safeAttempt.objectiveScore;
     delete safeAttempt.aiScore;
     delete safeAttempt.teacherScore;
-    if (['pending', 'processing', 'needs-review', 'failed'].includes(attempt.gradingStatus)) {
+    if (!isScoreFinal(attempt.gradingStatus)) {
         safeAttempt.score = null;
         safeAttempt.finalScore = null;
     }
@@ -770,7 +771,7 @@ const submitExam = asyncHandler(async (req, res) => {
     }
 
     if (attempt.status === 'submitted') {
-        const scoreIsFinal = !['pending', 'processing', 'needs-review', 'failed'].includes(attempt.gradingStatus);
+        const scoreIsFinal = isScoreFinal(attempt.gradingStatus);
         return res.json({
             message: 'Submitted successfully',
             score: scoreIsFinal ? attempt.finalScore : null,
@@ -817,7 +818,7 @@ const submitExam = asyncHandler(async (req, res) => {
         gradingStatus: gradedAttempt.gradingStatus,
     });
 
-    const scoreIsFinal = !['pending', 'processing', 'needs-review', 'failed'].includes(gradedAttempt.gradingStatus);
+    const scoreIsFinal = isScoreFinal(gradedAttempt.gradingStatus);
     res.json({
         message: 'Submitted successfully',
         score: scoreIsFinal ? gradedAttempt.finalScore : null,
@@ -1074,7 +1075,7 @@ const getStudentCheatLogs = asyncHandler(async (req, res) => {
     }
 
     const answerGradingResults = await GradingResult.find({ attempt: attempt._id })
-        .select('questionId status aiScore teacherScore finalScore maxScore needsHumanReview');
+        .select('questionId gradingMode status aiScore teacherScore finalScore maxScore needsHumanReview');
 
     res.json({
         attemptId: attempt._id,
@@ -1281,7 +1282,7 @@ const getSessionAttempts = asyncHandler(async (req, res) => {
 
     const gradingResults = await GradingResult.find({
         attempt: { $in: attempts.map(attempt => attempt._id) },
-    }).select('attempt questionId status aiScore teacherScore finalScore maxScore needsHumanReview provider model').lean();
+    }).select('attempt questionId gradingMode status aiScore teacherScore finalScore maxScore needsHumanReview provider model').lean();
     const resultsByAttempt = new Map();
     gradingResults.forEach((result) => {
         const key = result.attempt.toString();
@@ -1321,7 +1322,7 @@ const getMyAttemptStatus = asyncHandler(async (req, res) => {
         return res.json({ status: 'not-started' });
     }
 
-    const scoreIsFinal = !['pending', 'processing', 'needs-review', 'failed'].includes(attempt.gradingStatus);
+    const scoreIsFinal = isScoreFinal(attempt.gradingStatus);
     const effectiveScore = scoreIsFinal ? (attempt.finalScore ?? attempt.score) : null;
     const percentage = scoreIsFinal && attempt.totalPoints > 0 && effectiveScore !== null
         ? Math.round((effectiveScore / attempt.totalPoints) * 100)

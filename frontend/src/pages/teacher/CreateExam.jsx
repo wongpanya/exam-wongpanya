@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import api from '../../config/api';
-import { Plus, Trash2, GripVertical, Save, X, CheckCircle, Copy, Download, Upload } from 'lucide-react';
+import { Plus, Trash2, GripVertical, Save, X, CheckCircle, Copy, Download, Upload, UserCheck } from 'lucide-react';
 import RichTextEditor from '../../components/RichTextEditor';
 import AIGradingConfig from '../../components/AIGradingConfig';
 
@@ -379,7 +379,16 @@ const CreateExam = () => {
     const changeQuestionType = (qIndex, type) => {
         const updated = [...questions];
         const current = updated[qIndex];
-        if (type === 'text') {
+        if (type === 'text-manual') {
+            updated[qIndex] = {
+                ...current,
+                type: 'text',
+                choices: [],
+                correctAnswer: current.type === 'text' ? (current.correctAnswer || '') : '',
+                gradingMode: 'manual',
+                aiGrading: current.aiGrading || createDefaultAiGrading(current.points),
+            };
+        } else if (type === 'text') {
             updated[qIndex] = {
                 ...current,
                 type: 'text',
@@ -518,6 +527,10 @@ const CreateExam = () => {
             if (!q.prompt.trim()) {
                 setError(`กรุณาใส่คำถามข้อที่ ${i + 1}`);
                 return;
+            }
+            if (q.type === 'text' && q.gradingMode === 'manual') {
+                // Teacher-graded essay: nothing else to validate (reference answer is optional).
+                continue;
             }
             if (q.type === 'text' && q.gradingMode === 'ai') {
                 const groundTruths = q.aiGrading?.groundTruths?.filter(item => item.trim()) || [];
@@ -703,7 +716,7 @@ const CreateExam = () => {
                                 </div>
                                 <div className="flex items-center gap-2">
                                     <select
-                                        value={q.type}
+                                        value={q.type === 'text' ? (q.gradingMode === 'manual' ? 'text-manual' : 'text') : q.type}
                                         onChange={(e) => changeQuestionType(qIndex, e.target.value)}
                                         className="px-2.5 py-1 text-sm border border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-indigo-500 outline-none font-medium text-gray-700"
                                         aria-label={`ประเภทคำถามข้อที่ ${qIndex + 1}`}
@@ -711,6 +724,7 @@ const CreateExam = () => {
                                         <option value="radio">ปรนัย (เลือกคำตอบเดียว)</option>
                                         <option value="checkbox">ปรนัยหลายคำตอบ (Checkbox)</option>
                                         <option value="text">อัตนัย (ตรวจด้วย AI)</option>
+                                        <option value="text-manual">อัตนัย (อาจารย์ตรวจเอง)</option>
                                     </select>
                                     <div className="flex items-center gap-1">
                                         <label className="text-xs text-gray-500">คะแนน:</label>
@@ -751,7 +765,32 @@ const CreateExam = () => {
                                 />
                             </div>
 
-                            {q.type === 'text' && q.gradingMode === 'ai' ? (
+                            {q.type === 'text' && q.gradingMode === 'manual' ? (
+                                <div className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/60 p-4">
+                                    <div className="flex items-start gap-2">
+                                        <UserCheck size={18} className="mt-0.5 flex-shrink-0 text-emerald-600" />
+                                        <div>
+                                            <p className="text-sm font-semibold text-emerald-900">อาจารย์ตรวจและให้คะแนนเอง</p>
+                                            <p className="text-xs text-emerald-800">
+                                                ไม่ใช้ AI — หลังนักศึกษาส่งข้อสอบ ข้อนี้จะรอให้อาจารย์เปิดอ่านคำตอบและกรอกคะแนน (0 ถึง {q.points} คะแนน)
+                                                ที่หน้า &quot;ผู้เข้าสอบ&quot; นักศึกษาจะเห็นคะแนนรวมหลังอาจารย์ตรวจครบทุกข้อ
+                                            </p>
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-1">
+                                            แนวคำตอบ / เกณฑ์ให้คะแนน <span className="text-gray-400 font-normal">(ไม่บังคับ, อาจารย์เห็นเท่านั้น)</span>
+                                        </label>
+                                        <textarea
+                                            rows={3}
+                                            value={q.correctAnswer || ''}
+                                            onChange={(e) => updateQuestion(qIndex, 'correctAnswer', e.target.value)}
+                                            placeholder="จดแนวคำตอบหรือเกณฑ์ไว้ใช้อ้างอิงตอนตรวจ..."
+                                            className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-emerald-500 outline-none text-sm bg-white"
+                                        />
+                                    </div>
+                                </div>
+                            ) : q.type === 'text' && q.gradingMode === 'ai' ? (
                                 <AIGradingConfig
                                     value={q.aiGrading}
                                     points={q.points}

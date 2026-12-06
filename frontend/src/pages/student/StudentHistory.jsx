@@ -51,6 +51,9 @@ const StudentHistory = () => {
         if (attempt.gradingStatus === 'needs-review') {
             return <span className="text-amber-600 text-sm font-medium">รออาจารย์ยืนยัน</span>;
         }
+        if (attempt.gradingStatus === 'awaiting-teacher') {
+            return <span className="text-emerald-600 text-sm font-medium">รออาจารย์ตรวจ</span>;
+        }
         if (attempt.gradingStatus === 'failed') {
             return <span className="text-red-600 text-sm font-medium">รออาจารย์ตรวจ</span>;
         }

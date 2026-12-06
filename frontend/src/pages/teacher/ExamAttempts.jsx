@@ -1,7 +1,10 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import api from '../../config/api';
-import { ArrowLeft, Search, Download, Clock, CheckCircle, AlertTriangle, XCircle, FileText, Sparkles, Eye } from 'lucide-react';
+import { ArrowLeft, Search, Download, Clock, CheckCircle, AlertTriangle, XCircle, FileText, Sparkles, Eye, UserCheck } from 'lucide-react';
+
+// A teacher-graded essay that has no score yet (never queued to AI).
+const isManualPending = result => result.gradingMode === 'manual' && result.status === 'pending';
 
 const ExamAttempts = () => {
     const { id } = useParams();
@@ -104,7 +107,7 @@ const ExamAttempts = () => {
             const questionAnswers = examDetails?.questions?.map(q => {
                 const studentAnswer = a.answers?.find(ans => ans.questionId === q.questionId);
                 if (!studentAnswer || !studentAnswer.selectedAnswer) return '-';
-                if (q.type === 'text' && q.gradingMode === 'ai') {
+                if (q.type === 'text' && (q.gradingMode === 'ai' || q.gradingMode === 'manual')) {
                     const grading = a.gradingResults?.find(result => result.questionId === q.questionId);
                     return grading?.finalScore ?? '-';
                 }
@@ -174,7 +177,7 @@ const ExamAttempts = () => {
 
     const getGradingStatusBadge = (attempt) => {
         const status = attempt.gradingStatus;
-        const resultForStatus = (statuses) => (attempt.gradingResults || []).filter(result => statuses.includes(result.status));
+        const resultForStatus = (statuses) => (attempt.gradingResults || []).filter(result => statuses.includes(result.status) && !isManualPending(result));
         const questionLabel = (result) => {
             const index = examDetails?.questions?.findIndex(question => question.questionId === result.questionId) ?? -1;
             return index >= 0 ? `ข้อ ${index + 1}` : result.questionId;
@@ -185,6 +188,15 @@ const ExamAttempts = () => {
                 <div>
                     <span className="px-2 py-1 bg-amber-100 text-amber-700 rounded-full text-xs font-bold inline-flex items-center gap-1"><AlertTriangle size={12} /> รอตรวจซ้ำ</span>
                     <p className="mt-1 text-xs font-medium text-amber-700">{questionList(['needs-review']) || 'มีข้อที่ต้องตรวจ'}</p>
+                </div>
+            );
+        }
+        if (status === 'awaiting-teacher') {
+            const waiting = (attempt.gradingResults || []).filter(isManualPending).map(questionLabel).join(', ');
+            return (
+                <div>
+                    <span className="px-2 py-1 bg-emerald-100 text-emerald-700 rounded-full text-xs font-bold inline-flex items-center gap-1"><UserCheck size={12} /> รออาจารย์ตรวจ</span>
+                    {waiting && <p className="mt-1 text-xs font-medium text-emerald-700">{waiting}</p>}
                 </div>
             );
         }
@@ -207,7 +219,7 @@ const ExamAttempts = () => {
         if (status === 'completed') {
             return <span className="px-2 py-1 bg-green-100 text-green-700 rounded-full text-xs font-bold inline-flex items-center gap-1"><CheckCircle size={12} /> ตรวจแล้ว</span>;
         }
-        return <span className="text-xs text-gray-400">ไม่ใช้ AI</span>;
+        return <span className="text-xs text-gray-400">ไม่ต้องตรวจเพิ่ม</span>;
     };
 
     const openGrading = (attempt, result) => {
@@ -315,7 +327,7 @@ const ExamAttempts = () => {
                                 <th className="px-6 py-3 text-xs font-semibold text-gray-500 uppercase">นักเรียน</th>
                                 <th className="px-6 py-3 text-xs font-semibold text-gray-500 uppercase">สถานะ</th>
                                 <th className="px-6 py-3 text-xs font-semibold text-gray-500 uppercase">คะแนน</th>
-                                <th className="px-6 py-3 text-xs font-semibold text-gray-500 uppercase">AI Grading</th>
+                                <th className="px-6 py-3 text-xs font-semibold text-gray-500 uppercase">สถานะการตรวจ</th>
                                 <th className="px-6 py-3 text-xs font-semibold text-gray-500 uppercase">เวลาที่ใช้</th>
                                 <th className="px-6 py-3 text-xs font-semibold text-gray-500 uppercase">ส่งเมื่อ</th>
                                 <th className="px-6 py-3 text-xs font-semibold text-gray-500 uppercase">ตรวจคำตอบ</th>
@@ -329,7 +341,7 @@ const ExamAttempts = () => {
                             ) : (
                                 currentAttempts.map((attempt) => {
                                     const reviewResults = (attempt.gradingResults || []).filter(result => (
-                                        result.status === 'needs-review' || result.status === 'failed'
+                                        result.status === 'needs-review' || result.status === 'failed' || isManualPending(result)
                                     ));
                                     const firstResult = reviewResults[0] || attempt.gradingResults?.[0];
                                     const reviewLabels = reviewResults.map((result) => {
@@ -381,7 +393,7 @@ const ExamAttempts = () => {
                                                     onClick={() => openGrading(attempt, firstResult)}
                                                     className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${reviewResults.length > 0 ? 'bg-amber-50 text-amber-800 hover:bg-amber-100' : 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100'}`}
                                                 >
-                                                    <Eye size={13} /> {reviewResults.length > 0 ? `ตรวจ ${reviewLabels.join(', ')}` : 'ดูผล AI'}
+                                                    <Eye size={13} /> {reviewResults.length > 0 ? `ตรวจ ${reviewLabels.join(', ')}` : 'ดูผลการตรวจ'}
                                                 </button>
                                             ) : <span className="text-gray-400">-</span>}
                                         </td>

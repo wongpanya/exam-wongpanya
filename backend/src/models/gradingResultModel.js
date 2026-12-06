@@ -18,6 +18,8 @@ const gradingResultSchema = new mongoose.Schema({
     attempt: { type: mongoose.Schema.Types.ObjectId, ref: 'ExamAttempt', required: true },
     exam: { type: mongoose.Schema.Types.ObjectId, ref: 'Exam', required: true },
     questionId: { type: String, required: true },
+    // 'manual' = teacher-graded essay: never queued to the AI worker.
+    gradingMode: { type: String, enum: ['ai', 'manual'], default: 'ai' },
     requestSnapshot: { type: mongoose.Schema.Types.Mixed, required: true, select: false },
     providerPreference: {
         type: String,
