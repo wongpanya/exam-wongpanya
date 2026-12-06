@@ -89,7 +89,7 @@ const questionSchema = new mongoose.Schema({
     },
     gradingMode: {
         type: String,
-        enum: ['exact', 'ai'],
+        enum: ['exact', 'ai', 'manual'],
         default: 'exact',
     },
     aiGrading: {

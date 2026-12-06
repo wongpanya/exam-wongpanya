@@ -12,7 +12,7 @@ const { validateGradeRequest } = require('./gradeValidator');
 const { evaluatePreGradeRules } = require('./rulesEngine');
 const { PROMPT_VERSION } = require('./promptBuilder');
 const { toSafeError, GradingError } = require('./errors');
-const { isAiQuestion, getAnswer, recalculateAttemptScores } = require('./attemptScoreService');
+const { isAiQuestion, isManualQuestion, getAnswer, recalculateAttemptScores } = require('./attemptScoreService');
 const withTransaction = require('../../utils/withTransaction');
 const { getTeacherProviderCredentials } = require('./teacherCredentialService');
 
@@ -37,6 +37,39 @@ const buildGradeRequest = (question, studentAnswer) => validateGradeRequest({
     maxScore: question.points,
     language: question.aiGrading.language || 'th',
 });
+
+const isBlankAnswer = answer => !String(answer ?? '').trim();
+
+// Insert-only fields for a teacher-graded answer. A blank answer is scored 0 automatically
+// (status "completed", no teacher score); the teacher can still change it later via manual-score.
+const buildManualInsertDoc = ({ attempt, exam, question, answer, requestedBy, trigger }) => {
+    const studentAnswer = String(answer?.selectedAnswer || '');
+    const doc = {
+        attempt: attempt._id,
+        exam: exam._id,
+        questionId: question.questionId,
+        gradingMode: 'manual',
+        credentialOwner: exam.createdBy,
+        maxScore: question.points,
+        requestSnapshot: { question: question.prompt, studentAnswer, maxScore: question.points },
+        requestedBy,
+        trigger,
+        status: 'pending',
+    };
+    if (isBlankAnswer(studentAnswer)) {
+        Object.assign(doc, {
+            status: 'completed',
+            finalScore: 0,
+            gradedAt: new Date(),
+            rulesDecisions: [{
+                rule: 'blank-answer-auto-zero',
+                action: 'auto-score-zero',
+                reason: 'The student left this answer blank, so it was scored 0 automatically. A teacher can change the score.',
+            }],
+        });
+    }
+    return doc;
+};
 
 const prepareAttemptGrading = async (attemptId, { requestedBy = null, trigger = 'automatic' } = {}) => {
     const attempt = await ExamAttempt.findById(attemptId);
@@ -71,6 +104,18 @@ const prepareAttemptGrading = async (attemptId, { requestedBy = null, trigger = 
         resultIds.push(result._id);
     }
 
+    // Teacher-graded essays: create a placeholder so they show up in the grading queue (blank answers auto-score 0).
+    // These are never picked up by the AI worker (see gradingMode filter in claim/worker).
+    for (const question of exam.questions.filter(isManualQuestion)) {
+        const answer = getAnswer(attempt, question.questionId);
+        const result = await GradingResult.findOneAndUpdate(
+            { attempt: attempt._id, questionId: question.questionId },
+            { $setOnInsert: buildManualInsertDoc({ attempt, exam, question, answer, requestedBy, trigger }) },
+            { upsert: true, returnDocument: 'after' }
+        );
+        resultIds.push(result._id);
+    }
+
     await recalculateAttemptScores(attempt._id);
     return resultIds;
 };
@@ -81,6 +126,7 @@ const claimGradingResult = async (resultId) => {
     const lockExpiresAt = new Date(now.getTime() + aiConfig.workerLockMs);
     return GradingResult.findOneAndUpdate({
         _id: resultId,
+        gradingMode: { $ne: 'manual' },
         $or: [
             { status: 'pending' },
             { status: 'processing', lockExpiresAt: { $lt: now } },
@@ -279,6 +325,9 @@ const queueRegrade = async (resultId, { requestedBy, providerPreference, modelPr
     const options = sessionOptions(session);
     const result = await GradingResult.findById(resultId, null, options);
     if (!result) throw new GradingError('Grading result not found', { code: 'RESULT_NOT_FOUND', statusCode: 404 });
+    if (result.gradingMode === 'manual') {
+        throw new GradingError('Teacher-graded answers cannot be regraded by AI', { code: 'MANUAL_GRADING', statusCode: 400 });
+    }
     if (result.status === 'pending' || result.status === 'processing') {
         throw new GradingError('This answer is already queued for grading', { code: 'DUPLICATE_GRADING', statusCode: 409 });
     }
@@ -515,6 +564,7 @@ const benchmarkAdHoc = async (rawRequest, {
 
 module.exports = {
     buildGradeRequest,
+    buildManualInsertDoc,
     prepareAttemptGrading,
     claimGradingResult,
     processClaimedResult,

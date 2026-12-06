@@ -37,7 +37,7 @@ const questionSchema = z.object({
     choices: z.array(choiceSchema).max(26).default([]),
     correctAnswer: z.string().max(12000).default(''),
     points: z.number().finite().positive().max(1000).default(1),
-    gradingMode: z.enum(['exact', 'ai']).default('exact'),
+    gradingMode: z.enum(['exact', 'ai', 'manual']).default('exact'),
     aiGrading: z.union([aiGradingSchema, emptyAiGradingSchema]).optional().default({}),
 }).strict().superRefine((question, ctx) => {
     const isAiEssay = question.type === 'text' && question.gradingMode === 'ai';
@@ -45,6 +45,13 @@ const questionSchema = z.object({
     if (question.gradingMode === 'ai' && question.type !== 'text') {
         ctx.addIssue({ code: 'custom', path: ['gradingMode'], message: 'AI grading is supported only for text questions' });
     }
+    if (question.gradingMode === 'manual' && question.type !== 'text') {
+        ctx.addIssue({ code: 'custom', path: ['gradingMode'], message: 'Manual grading is supported only for text questions' });
+    }
+
+    // Teacher-graded essay: no answer key or rubric required. `correctAnswer` is an optional
+    // reference answer shown only to the grader.
+    if (question.type === 'text' && question.gradingMode === 'manual') return;
 
     if (isAiEssay) {
         const parsed = aiGradingSchema.safeParse(question.aiGrading);

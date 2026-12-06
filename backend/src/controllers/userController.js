@@ -5,6 +5,7 @@ const User = require('../models/userModel');
 const ExamAttempt = require('../models/examAttemptModel');
 const jwt = require('jsonwebtoken');
 const { historyCache } = require('../utils/cache');
+const { isScoreFinal } = require('../services/grading/attemptScoreService');
 
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -229,7 +230,7 @@ const getStudentHistory = asyncHandler(async (req, res) => {
         
     const responsePayload = attempts.map((attempt) => {
         const safeAttempt = attempt.toObject();
-        if (['pending', 'processing', 'needs-review', 'failed'].includes(attempt.gradingStatus)) {
+        if (!isScoreFinal(attempt.gradingStatus)) {
             safeAttempt.score = null;
             safeAttempt.finalScore = null;
         }

@@ -578,8 +578,9 @@ const TakeExam = () => {
     if (submitted && result) {
         const awaitingGrade = ['pending', 'processing'].includes(result.gradingStatus);
         const awaitingReview = result.gradingStatus === 'needs-review';
+        const awaitingTeacher = result.gradingStatus === 'awaiting-teacher';
         const gradingFailed = result.gradingStatus === 'failed';
-        const showFinalScore = !awaitingGrade && !awaitingReview && !gradingFailed && result.score !== null;
+        const showFinalScore = !awaitingGrade && !awaitingReview && !awaitingTeacher && !gradingFailed && result.score !== null;
         return (
             <div className="max-w-lg mx-auto text-center py-12">
                 <div className="bg-white rounded-2xl shadow-lg border border-gray-100 p-8">
@@ -612,6 +613,21 @@ const TakeExam = () => {
                                     onClick={handleManualScoreRefresh}
                                     disabled={refreshingScore}
                                     className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 disabled:opacity-50 rounded-lg transition cursor-pointer"
+                                >
+                                    <RefreshCw size={14} className={refreshingScore ? 'animate-spin' : ''} />
+                                    {refreshingScore ? 'กำลังตรวจสอบ...' : 'ตรวจสอบสถานะอีกครั้ง'}
+                                </button>
+                            </div>
+                        )}
+                        {awaitingTeacher && (
+                            <div className="space-y-3">
+                                <Shield className="mx-auto text-emerald-500 mb-2" size={32} />
+                                <p className="font-semibold text-gray-900">รออาจารย์ตรวจข้อสอบอัตนัย</p>
+                                <p className="text-sm text-gray-500">ระบบรับคำตอบแล้ว คะแนนจะแสดงเมื่ออาจารย์ตรวจและให้คะแนนครบทุกข้อ</p>
+                                <button
+                                    onClick={handleManualScoreRefresh}
+                                    disabled={refreshingScore}
+                                    className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-50 rounded-lg transition cursor-pointer"
                                 >
                                     <RefreshCw size={14} className={refreshingScore ? 'animate-spin' : ''} />
                                     {refreshingScore ? 'กำลังตรวจสอบ...' : 'ตรวจสอบสถานะอีกครั้ง'}

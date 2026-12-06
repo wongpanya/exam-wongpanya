@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import api from '../../config/api';
-import { Plus, Trash2, GripVertical, Save, X, CheckCircle, Copy, Download, Upload } from 'lucide-react';
+import { Plus, Trash2, GripVertical, Save, X, CheckCircle, Copy, Download, Upload, UserCheck } from 'lucide-react';
 import RichTextEditor from '../../components/RichTextEditor';
 import AIGradingConfig from '../../components/AIGradingConfig';
 
@@ -34,6 +34,16 @@ const createDefaultQuestion = () => ({
 
 const normalizeImportedQuestion = (question) => {
     const points = Number(question.points) || 1;
+    if (question.type === 'text' && question.gradingMode === 'manual') {
+        return {
+            ...question,
+            choices: [],
+            correctAnswer: question.correctAnswer || '',
+            points,
+            gradingMode: 'manual',
+            aiGrading: question.aiGrading || createDefaultAiGrading(points),
+        };
+    }
     if (question.type !== 'text') {
         return { ...createDefaultQuestion(), ...question, gradingMode: 'exact' };
     }
@@ -53,6 +63,7 @@ const CSV_TEMPLATE_ROWS = [
     ['QuestionType', 'Prompt', 'Option1', 'Option2', 'Option3', 'Option4', 'CorrectAnswer', 'Points', 'GroundTruths', 'Rubrics', 'KeyConcepts'],
     ['ปรนัย', 'เมืองหลวงของประเทศไทยคือเมืองใด?', 'เชียงใหม่', 'กรุงเทพมหานคร', 'ภูเก็ต', 'ขอนแก่น', '2', '1', '', '', ''],
     ['checkbox', 'ข้อใดจัดเป็นสีแม่สี (เลือกได้หลายข้อ)?', 'แดง', 'เขียว', 'น้ำเงิน', 'เหลือง', '1|3|4', '2', '', '', ''],
+    ['อัตนัยตรวจเอง', 'จงแสดงความคิดเห็นเกี่ยวกับการใช้ AI ในการเรียน (อาจารย์ตรวจและให้คะแนนเอง)', '', '', '', '', 'แนวคำตอบ/เกณฑ์ให้คะแนน (ไม่บังคับ อาจารย์เห็นเท่านั้น)', '5', '', '', ''],
     ['อัตนัย', 'อธิบายกระบวนการสังเคราะห์ด้วยแสงของพืชโดยสังเขป', '', '', '', '', '', '5', '["พืชใช้พลังงานแสงเพื่อเปลี่ยนน้ำและคาร์บอนไดออกไซด์เป็นน้ำตาลกลูโคสและออกซิเจน","การสังเคราะห์ด้วยแสงเป็นกระบวนการที่พืชใช้คลอโรฟิลล์ดูดกลืนแสงเพื่อเปลี่ยนน้ำและก๊าซคาร์บอนไดออกไซด์เป็นอาหารและออกซิเจน"]', '[{"title":"สารตั้งต้นและพลังงาน","description":"กล่าวถึงพลังงานแสง คลอโรฟิลล์ น้ำ และคาร์บอนไดออกไซด์","score":3},{"title":"ผลผลิตของกระบวนการ","description":"กล่าวถึงน้ำตาลกลูโคสและก๊าซออกซิเจน","score":2}]', '["พลังงานแสง","น้ำ","คาร์บอนไดออกไซด์","น้ำตาลกลูโคส","ออกซิเจน","คลอโรฟิลล์","การสังเคราะห์ด้วยแสง"]'],
     ['อัตนัย', 'อธิบายความแตกต่างระหว่าง Deep Learning และ Machine Learning', '', '', '', '', '', '10', '["Machine Learning เป็นสาขาหนึ่งของ AI ที่เรียนรู้รูปแบบจากข้อมูล ส่วน Deep Learning เป็นส่วนหนึ่งของ Machine Learning ที่ใช้โครงข่ายประสาทเทียมหลายชั้น (Deep Neural Networks)","Deep Learning สามารถเรียนรู้ Feature Representation ได้โดยอัตโนมัติจากข้อมูลดิบ ขณะที่ Machine Learning ทั่วไปต้องอาศัยการสกัด Feature Engineering โดยมนุษย์","Deep Learning ต้องการข้อมูลขนาดใหญ่และพลังประมวลผลสูง เหมาะกับงานด้าน Computer Vision และ Natural Language Processing"]', '[{"title":"ความสัมพันธ์ระดับแนวคิด","description":"อธิบายความสัมพันธ์ว่า Deep Learning เป็นซับเซตของ Machine Learning","score":3},{"title":"โครงสร้างการทำงาน","description":"กล่าวถึงการใช้โครงข่ายประสาทเทียมหลายชั้น (Deep Neural Networks)","score":3},{"title":"Feature Engineering","description":"เปรียบเทียบการสกัด Feature อัตโนมัติกับ Manual Feature Engineering","score":2},{"title":"การประยุกต์ใช้งานและข้อจำกัด","description":"ยกตัวอย่างงานที่เหมาะสมและทรัพยากรที่ต้องใช้ เช่น ข้อมูลขนาดใหญ่","score":2}]', '["Machine Learning","Deep Learning","Artificial Intelligence","Neural Network","Feature Learning","Feature Engineering","Computer Vision"]'],
 ];
@@ -137,10 +148,24 @@ function parseCSVToQuestions(csvText) {
         const type = rawType?.trim();
         const isText = type === 'อัตนัย' || type?.toLowerCase() === 'text';
         const normalizedType = type?.toLowerCase();
+        // Teacher-graded essay: no AI, no rubric; CorrectAnswer is an optional reference answer.
+        const isManualText = ['อัตนัยตรวจเอง', 'อัตนัย (ตรวจเอง)', 'อัตนัย (อาจารย์ตรวจเอง)', 'อาจารย์ตรวจเอง', 'manual', 'text-manual', 'text_manual']
+            .includes(normalizedType);
         const isCheckbox = ['checkbox', 'check box', 'หลายคำตอบ', 'เลือกได้หลายข้อ', 'เช็กบ็อกซ์', 'เช็คบ็อกซ์']
             .includes(normalizedType);
 
-        if (isText) {
+        if (isManualText) {
+            const points = Number(rawPoints) || 1;
+            questions.push({
+                type: 'text',
+                prompt: prompt || '',
+                choices: [],
+                correctAnswer: rawCorrect || '',
+                points,
+                gradingMode: 'manual',
+                aiGrading: createDefaultAiGrading(points),
+            });
+        } else if (isText) {
             let groundTruths = [];
             const gtTrimmed = rawGroundTruths.trim();
             if (gtTrimmed.startsWith('[') && gtTrimmed.endsWith(']')) {
@@ -379,7 +404,16 @@ const CreateExam = () => {
     const changeQuestionType = (qIndex, type) => {
         const updated = [...questions];
         const current = updated[qIndex];
-        if (type === 'text') {
+        if (type === 'text-manual') {
+            updated[qIndex] = {
+                ...current,
+                type: 'text',
+                choices: [],
+                correctAnswer: current.type === 'text' ? (current.correctAnswer || '') : '',
+                gradingMode: 'manual',
+                aiGrading: current.aiGrading || createDefaultAiGrading(current.points),
+            };
+        } else if (type === 'text') {
             updated[qIndex] = {
                 ...current,
                 type: 'text',
@@ -518,6 +552,10 @@ const CreateExam = () => {
             if (!q.prompt.trim()) {
                 setError(`กรุณาใส่คำถามข้อที่ ${i + 1}`);
                 return;
+            }
+            if (q.type === 'text' && q.gradingMode === 'manual') {
+                // Teacher-graded essay: nothing else to validate (reference answer is optional).
+                continue;
             }
             if (q.type === 'text' && q.gradingMode === 'ai') {
                 const groundTruths = q.aiGrading?.groundTruths?.filter(item => item.trim()) || [];
@@ -703,7 +741,7 @@ const CreateExam = () => {
                                 </div>
                                 <div className="flex items-center gap-2">
                                     <select
-                                        value={q.type}
+                                        value={q.type === 'text' ? (q.gradingMode === 'manual' ? 'text-manual' : 'text') : q.type}
                                         onChange={(e) => changeQuestionType(qIndex, e.target.value)}
                                         className="px-2.5 py-1 text-sm border border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-indigo-500 outline-none font-medium text-gray-700"
                                         aria-label={`ประเภทคำถามข้อที่ ${qIndex + 1}`}
@@ -711,6 +749,7 @@ const CreateExam = () => {
                                         <option value="radio">ปรนัย (เลือกคำตอบเดียว)</option>
                                         <option value="checkbox">ปรนัยหลายคำตอบ (Checkbox)</option>
                                         <option value="text">อัตนัย (ตรวจด้วย AI)</option>
+                                        <option value="text-manual">อัตนัย (อาจารย์ตรวจเอง)</option>
                                     </select>
                                     <div className="flex items-center gap-1">
                                         <label className="text-xs text-gray-500">คะแนน:</label>
@@ -751,7 +790,32 @@ const CreateExam = () => {
                                 />
                             </div>
 
-                            {q.type === 'text' && q.gradingMode === 'ai' ? (
+                            {q.type === 'text' && q.gradingMode === 'manual' ? (
+                                <div className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/60 p-4">
+                                    <div className="flex items-start gap-2">
+                                        <UserCheck size={18} className="mt-0.5 flex-shrink-0 text-emerald-600" />
+                                        <div>
+                                            <p className="text-sm font-semibold text-emerald-900">อาจารย์ตรวจและให้คะแนนเอง</p>
+                                            <p className="text-xs text-emerald-800">
+                                                ไม่ใช้ AI — หลังนักศึกษาส่งข้อสอบ ข้อนี้จะรอให้อาจารย์เปิดอ่านคำตอบและกรอกคะแนน (0 ถึง {q.points} คะแนน)
+                                                ที่หน้า &quot;ผู้เข้าสอบ&quot; นักศึกษาจะเห็นคะแนนรวมหลังอาจารย์ตรวจครบทุกข้อ
+                                            </p>
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-1">
+                                            แนวคำตอบ / เกณฑ์ให้คะแนน <span className="text-gray-400 font-normal">(ไม่บังคับ, อาจารย์เห็นเท่านั้น)</span>
+                                        </label>
+                                        <textarea
+                                            rows={3}
+                                            value={q.correctAnswer || ''}
+                                            onChange={(e) => updateQuestion(qIndex, 'correctAnswer', e.target.value)}
+                                            placeholder="จดแนวคำตอบหรือเกณฑ์ไว้ใช้อ้างอิงตอนตรวจ..."
+                                            className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-emerald-500 outline-none text-sm bg-white"
+                                        />
+                                    </div>
+                                </div>
+                            ) : q.type === 'text' && q.gradingMode === 'ai' ? (
                                 <AIGradingConfig
                                     value={q.aiGrading}
                                     points={q.points}

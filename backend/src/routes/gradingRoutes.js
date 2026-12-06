@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { protect } = require('../middleware/authMiddleware');
 const validate = require('../middleware/validate');
-const { gradingLimiter } = require('../middleware/rateLimiter');
+const { gradingLimiter, mutationLimiter } = require('../middleware/rateLimiter');
 const {
     gradingReviewer,
     loadOwnedAnswer,
@@ -12,6 +12,7 @@ const {
     gradeSchema,
     regradeSchema,
     reviewSchema,
+    manualScoreSchema,
     providerKeySchema,
     providerModelSchema,
     primaryProviderSchema,
@@ -24,6 +25,7 @@ const {
     getGrading,
     getAttemptGrading,
     review,
+    scoreManual,
     getHistory,
     getProviders,
     getProviderSettings,
@@ -87,6 +89,7 @@ router.get('/:attemptId/all', getAttemptGrading);
 router.get('/:attemptId/questions/:questionId', ...answerMiddlewares, getGrading);
 router.get('/:attemptId/questions/:questionId/history', ...answerMiddlewares, getHistory);
 router.post('/:attemptId/questions/:questionId/regrade', gradingLimiter, validate(regradeSchema), ...answerMiddlewares, regrade);
+router.patch('/:attemptId/questions/:questionId/manual-score', mutationLimiter, validate(manualScoreSchema), ...answerMiddlewares, scoreManual);
 router.patch('/:attemptId/questions/:questionId/review', gradingLimiter, validate(reviewSchema), ...answerMiddlewares, review);
 
 module.exports = router;

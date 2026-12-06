@@ -18,6 +18,18 @@
 - `gradingresults`: ผลที่เลือกใช้ล่าสุด พร้อม `aiScore`, `teacherScore`, `finalScore`
 - `gradingreviewlogs`: ประวัติการยืนยัน ปรับคะแนน และ regrade
 
+## ข้ออัตนัยที่อาจารย์ตรวจเอง (ไม่ใช้ AI)
+
+ข้อ `text` ตั้ง `gradingMode: "manual"` ได้ (เลือก "อัตนัย (อาจารย์ตรวจเอง)" ในหน้าสร้าง/แก้ไขข้อสอบ) ข้อนี้ **ไม่เรียก AI เลย** และไม่ต้องมี Ground Truth/Rubric มีเพียง "แนวคำตอบ" (`correctAnswer`, ไม่บังคับ) ที่อาจารย์เห็นเท่านั้น
+
+- ตอนส่งข้อสอบ ระบบสร้าง `gradingresults` ที่ `gradingMode: "manual"`, `status: "pending"` ให้ทุกข้อ manual; worker และ regrade ข้ามเอกสารนี้
+- สถานะ attempt เป็น `awaiting-teacher` จนกว่าอาจารย์จะให้คะแนนครบทุกข้อ นักศึกษายังไม่เห็นคะแนนรวมในช่วงนี้
+- อาจารย์ให้คะแนนที่หน้าตรวจคำตอบ (`PATCH /api/grading/:attemptId/questions/:questionId/manual-score` body `{ score, reason? }`) คะแนนต้องอยู่ระหว่าง 0 ถึงคะแนนเต็มของข้อ และแก้ซ้ำได้
+- ทุกครั้งที่ให้คะแนนบันทึกใน `gradingreviewlogs` (`action: "manual-scored"`) และคำนวณคะแนนรวมใหม่ (ปรนัย + AI + อาจารย์ให้คะแนน)
+- ข้อที่นักศึกษาไม่ได้ตอบ (ว่าง/มีแต่ช่องว่าง) ระบบให้ 0 คะแนนอัตโนมัติตอนส่ง (`status: "completed"`, rule `blank-answer-auto-zero`) อาจารย์แก้คะแนนทีหลังได้
+- นำเข้า/ส่งออก CSV: ใช้ QuestionType เป็น `อัตนัยตรวจเอง` (หรือ `manual`) คอลัมน์ CorrectAnswer คือแนวคำตอบ (ไม่บังคับ) และ Points คือคะแนนเต็ม
+- ข้อสอบเดิมไม่ได้รับผลกระทบ (เอกสารเก่าไม่มี `gradingMode` จะถือเป็น `ai`)
+
 ## Environment variables
 
 คัดลอก `backend/.env.example` แล้วกำหนดค่าที่ backend เท่านั้น ห้ามใช้ prefix `VITE_` กับ API key

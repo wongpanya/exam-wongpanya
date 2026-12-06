@@ -5,9 +5,9 @@ const GradingResult = require('../models/gradingResultModel');
 const GradingRun = require('../models/gradingRunModel');
 const GradingReviewLog = require('../models/gradingReviewLogModel');
 const withTransaction = require('../utils/withTransaction');
-const { attemptsCache } = require('../utils/cache');
+const { attemptsCache, historyCache } = require('../utils/cache');
 const { canManageExam } = require('../middleware/gradingAuthorization');
-const { isAiQuestion, recalculateAttemptScores } = require('../services/grading/attemptScoreService');
+const { isAiQuestion, isManualQuestion, recalculateAttemptScores } = require('../services/grading/attemptScoreService');
 const {
     prepareAttemptGrading,
     processGradingResult,
@@ -119,7 +119,8 @@ const getGrading = asyncHandler(async (req, res) => {
         .select('+requestSnapshot')
         .populate('selectedRun', 'provider model status attemptNumber promptVersion inputTokens outputTokens estimatedCost latencyMs errorCode errorMessage createdAt finishedAt');
     const resultObject = serializeResult(result);
-    const requestSnapshot = resultObject.requestSnapshot;
+    const isManualResult = resultObject.gradingMode === 'manual';
+    const requestSnapshot = isManualResult ? null : resultObject.requestSnapshot;
     delete resultObject.requestSnapshot;
     const auditedQuestion = requestSnapshot ? {
         questionId: question.questionId,
@@ -140,7 +141,7 @@ const getGrading = asyncHandler(async (req, res) => {
             providerPreference: result.providerPreference,
             modelPreference: result.modelPreference,
         },
-    } : question;
+    } : (question.toObject ? question.toObject() : question);
 
     res.json({
         result: resultObject,
@@ -189,8 +190,10 @@ const getAttemptGrading = asyncHandler(async (req, res) => {
     const auditedQuestions = exam.questions.map(question => {
         const result = resultsMap.get(question.questionId);
         const resultObject = result ? serializeResult(result) : null;
-        const requestSnapshot = resultObject?.requestSnapshot;
-        if (resultObject && requestSnapshot) {
+        const isManualResult = resultObject?.gradingMode === 'manual' || isManualQuestion(question);
+        // Teacher-graded answers carry no AI rubric snapshot; use the live question and answer.
+        const requestSnapshot = isManualResult ? null : resultObject?.requestSnapshot;
+        if (resultObject?.requestSnapshot) {
             delete resultObject.requestSnapshot;
         }
 
@@ -213,7 +216,7 @@ const getAttemptGrading = asyncHandler(async (req, res) => {
                 providerPreference: result.providerPreference,
                 modelPreference: result.modelPreference,
             },
-        } : question;
+        } : (question.toObject ? question.toObject() : question);
 
         return {
             ...auditedQuestion,
@@ -294,6 +297,71 @@ const review = asyncHandler(async (req, res) => {
     });
 
     attemptsCache.flush();
+    res.json(updated);
+});
+
+// PATCH /api/grading/:attemptId/questions/:questionId/manual-score
+// Teacher grades (or re-grades) an essay question by hand. No AI involved.
+const scoreManual = asyncHandler(async (req, res) => {
+    const { attempt, question } = req.gradingContext;
+    if (!isManualQuestion(question)) {
+        res.status(400);
+        throw new Error('This question is not configured for teacher grading');
+    }
+    if (attempt.status === 'in-progress') {
+        res.status(409);
+        throw new Error('Only submitted answers can be graded');
+    }
+
+    const updated = await withTransaction(async (session) => {
+        const options = sessionOptions(session);
+        const result = await GradingResult.findById(req.gradingResult._id, null, options);
+        if (!result) {
+            const error = new Error('Grading result not found');
+            error.statusCode = 404;
+            throw error;
+        }
+        if (result.gradingMode !== 'manual') {
+            const error = new Error('This answer is not teacher-graded');
+            error.statusCode = 400;
+            throw error;
+        }
+        if (req.body.score > result.maxScore) {
+            const error = new Error(`Score cannot exceed the question maximum (${result.maxScore})`);
+            error.statusCode = 400;
+            throw error;
+        }
+
+        const before = snapshotScores(result);
+        result.teacherScore = req.body.score;
+        result.finalScore = req.body.score;
+        result.status = 'reviewed';
+        result.needsHumanReview = false;
+        result.reviewReason = '';
+        result.gradedAt = new Date();
+        result.reviewedAt = result.gradedAt;
+        result.reviewedBy = req.user._id;
+        await result.save(options);
+
+        await GradingReviewLog.create([{
+            gradingResult: result._id,
+            gradingRun: null,
+            attempt: result.attempt,
+            exam: result.exam,
+            questionId: result.questionId,
+            action: 'manual-scored',
+            before,
+            after: snapshotScores(result),
+            reason: req.body.reason || '',
+            actor: req.user._id,
+        }], options);
+
+        await recalculateAttemptScores(result.attempt, { session });
+        return result;
+    });
+
+    attemptsCache.flush();
+    historyCache.del('student_history_' + attempt.student);
     res.json(updated);
 });
 
@@ -396,6 +464,7 @@ module.exports = {
     getGrading,
     getAttemptGrading,
     review,
+    scoreManual,
     getHistory,
     getProviders,
     getProviderSettings,

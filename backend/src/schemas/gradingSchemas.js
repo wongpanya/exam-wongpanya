@@ -43,6 +43,11 @@ const reviewSchema = z.discriminatedUnion('action', [
     }).strict(),
 ]);
 
+const manualScoreSchema = z.object({
+    score: z.number().finite().min(0).max(1000),
+    reason: z.string().trim().max(2000).default(''),
+}).strict();
+
 const benchmarkModelTargetSchema = z.object({
     provider: z.enum(['system', 'gemini', 'openrouter']),
     model: z.string().trim().max(300).default(''),
@@ -58,6 +63,7 @@ module.exports = {
     gradeSchema,
     regradeSchema,
     reviewSchema,
+    manualScoreSchema,
     providerKeySchema,
     providerModelSchema,
     primaryProviderSchema,

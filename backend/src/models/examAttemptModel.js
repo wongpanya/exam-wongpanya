@@ -65,7 +65,7 @@ const examAttemptSchema = new mongoose.Schema({
     },
     gradingStatus: {
         type: String,
-        enum: ['not-required', 'pending', 'processing', 'completed', 'needs-review', 'failed'],
+        enum: ['not-required', 'pending', 'processing', 'completed', 'needs-review', 'awaiting-teacher', 'failed'],
         default: 'not-required',
     },
     totalPoints: {

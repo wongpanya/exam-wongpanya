@@ -17,6 +17,7 @@ const scheduleNext = (delay) => {
 const findNextResult = async () => {
     const now = new Date();
     return GradingResult.findOne({
+        gradingMode: { $ne: 'manual' },
         $or: [
             { status: 'pending' },
             { status: 'processing', lockExpiresAt: { $lt: now } },

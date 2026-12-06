@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import api from '../../config/api';
 import { sanitizeHtml } from '../../utils/sanitizeHtml';
+import ManualScoreCard from '../../components/ManualScoreCard';
 
 const STATUS_STYLES = {
     pending: 'bg-amber-100 text-amber-800 border-amber-200',
@@ -51,6 +52,7 @@ const REVIEW_ACTION_LABELS = {
     adjusted: 'ปรับคะแนน',
     'regrade-requested': 'ขอตรวจใหม่',
     'regrade-completed': 'ตรวจใหม่เสร็จแล้ว',
+    'manual-scored': 'อาจารย์ให้คะแนน',
 };
 
 const isFiniteNumber = (value) => typeof value === 'number' && Number.isFinite(value);
@@ -289,6 +291,7 @@ const GradingReview = () => {
     }
 
     const { result, attempt, exam, question, studentAnswer } = pageData;
+    const isManualResult = result?.gradingMode === 'manual';
     const aiGrading = question?.aiGrading || {};
     const groundTruths = aiGrading.groundTruths || [];
     const rubric = aiGrading.rubricCriteria || [];
@@ -387,7 +390,7 @@ const GradingReview = () => {
                         >
                             {essayQuestions.map((q, idx) => (
                                 <option key={q.questionId} value={q.questionId}>
-                                    ข้อที่ {idx + 1} จาก {essayQuestions.length} ข้อที่ใช้ AI
+                                    ข้อที่ {idx + 1} จาก {essayQuestions.length} ข้ออัตนัย
                                 </option>
                             ))}
                         </select>
@@ -437,7 +440,8 @@ const GradingReview = () => {
                     {/* Questions List */}
                     <div className="space-y-6">
                         {allData?.questions?.map((q, idx) => {
-                            const isAI = q.type === 'text' && q.gradingResult;
+                            const isManual = q.type === 'text' && q.gradingResult?.gradingMode === 'manual';
+                            const isAI = q.type === 'text' && q.gradingResult && !isManual;
                             return (
                                 <div key={q.questionId || idx} className="rounded-xl border border-gray-100 bg-white p-5 shadow-sm sm:p-6 space-y-4">
                                     <div className="flex items-start justify-between gap-3 border-b border-gray-100 pb-3">
@@ -447,7 +451,7 @@ const GradingReview = () => {
                                                 <span className="text-xs font-normal text-gray-500">
                                                     ({q.type === 'text' ? 'อัตนัย' : q.type === 'checkbox' ? 'หลายตัวเลือก' : 'ตัวเลือกเดียว'})
                                                 </span>
-                                                {isAI && <StatusBadge status={q.gradingResult?.status} />}
+                                                {(isAI || isManual) && <StatusBadge status={q.gradingResult?.status} />}
                                             </h3>
                                         </div>
                                         <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 shrink-0">
@@ -465,7 +469,7 @@ const GradingReview = () => {
                                     </div>
 
                                     {/* Student Answer */}
-                                    <div className={`rounded-xl border p-4 ${isAI ? 'border-blue-100 bg-blue-50/30' : 'border-gray-100 bg-gray-50/50'}`}>
+                                    <div className={`rounded-xl border p-4 ${(isAI || isManual) ? 'border-blue-100 bg-blue-50/30' : 'border-gray-100 bg-gray-50/50'}`}>
                                         <p className="mb-2 text-xs font-semibold text-gray-600 flex items-center gap-1">
                                             <UserCheck size={14} /> คำตอบนักศึกษา
                                         </p>
@@ -515,6 +519,25 @@ const GradingReview = () => {
                                                     );
                                                 })}
                                             </div>
+                                        </div>
+                                    )}
+
+                                    {/* Teacher-graded subjective question */}
+                                    {isManual && (
+                                        <div className="space-y-4 pt-2">
+                                            {q.correctAnswer?.trim() && (
+                                                <div>
+                                                    <h4 className="text-xs font-semibold text-gray-700 mb-2">แนวคำตอบ / เกณฑ์ให้คะแนน</h4>
+                                                    <p className="whitespace-pre-wrap break-words rounded-lg border border-green-100 bg-green-50/40 p-3 text-xs leading-5 text-gray-700">{q.correctAnswer}</p>
+                                                </div>
+                                            )}
+                                            <ManualScoreCard
+                                                attemptId={attemptId}
+                                                questionId={q.questionId}
+                                                gradingResult={q.gradingResult}
+                                                maxScore={q.points}
+                                                onSaved={() => setRefreshKey(v => v + 1)}
+                                            />
                                         </div>
                                     )}
 
@@ -598,6 +621,88 @@ const GradingReview = () => {
                             );
                         })}
                     </div>
+                </div>
+            ) : isManualResult ? (
+                <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
+                    <main className="min-w-0 space-y-6">
+                        <section className="overflow-hidden rounded-xl border border-gray-100 bg-white shadow-sm">
+                            <div className="border-b border-gray-100 px-5 py-4 sm:px-6">
+                                <h2 className="flex items-center gap-2 font-semibold text-gray-900">
+                                    <BookOpen size={19} className="text-emerald-600" /> คำถามและคำตอบนักศึกษา
+                                </h2>
+                            </div>
+                            <div className="space-y-5 p-5 sm:p-6">
+                                <div>
+                                    <div className="mb-2 flex items-center justify-between gap-3">
+                                        <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">คำถาม</p>
+                                        <span className="shrink-0 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">
+                                            {formatScore(result?.maxScore ?? question?.points)} คะแนน
+                                        </span>
+                                    </div>
+                                    <div
+                                        className="prose prose-sm max-w-none text-gray-900"
+                                        dangerouslySetInnerHTML={{ __html: sanitizeHtml(question?.prompt || '') }}
+                                    />
+                                </div>
+                                <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-4">
+                                    <div className="mb-2 flex items-center gap-2 text-sm font-semibold text-blue-900">
+                                        <UserCheck size={17} /> คำตอบนักศึกษา
+                                    </div>
+                                    <div className="whitespace-pre-wrap break-words text-sm leading-7 text-gray-900">
+                                        {studentAnswer || <span className="italic text-gray-500">ไม่ได้ส่งคำตอบ</span>}
+                                    </div>
+                                </div>
+                            </div>
+                        </section>
+
+                        {question?.correctAnswer?.trim() && (
+                            <section className="rounded-xl border border-gray-100 bg-white p-5 shadow-sm sm:p-6">
+                                <h2 className="mb-3 flex items-center gap-2 font-semibold text-gray-900">
+                                    <FileCheck2 size={19} className="text-emerald-600" /> แนวคำตอบ / เกณฑ์ให้คะแนน
+                                </h2>
+                                <p className="whitespace-pre-wrap break-words rounded-lg border border-green-100 bg-green-50/60 p-3 text-sm leading-6 text-gray-800">
+                                    {question.correctAnswer}
+                                </p>
+                            </section>
+                        )}
+                    </main>
+
+                    <aside className="space-y-6">
+                        <ManualScoreCard
+                            attemptId={attemptId}
+                            questionId={questionId}
+                            gradingResult={result}
+                            maxScore={question?.points}
+                            onSaved={() => setRefreshKey((value) => value + 1)}
+                            onSavedAndNext={nextQuestion ? () => navigate(`/teacher/exams/${id}/attempts/${attemptId}/grading/${nextQuestion.questionId}${sessionId ? `?sessionId=${sessionId}` : ''}`) : undefined}
+                        />
+
+                        <section className="rounded-xl border border-gray-100 bg-white p-5 shadow-sm">
+                            <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-gray-900">
+                                <HistoryIcon size={17} className="text-emerald-600" /> ประวัติการให้คะแนน
+                            </h3>
+                            {historyError && <p className="mb-2 text-xs text-red-600">{historyError}</p>}
+                            {reviews.length === 0 ? (
+                                <p className="rounded-lg border border-dashed border-gray-300 p-3 text-center text-xs text-gray-500">ยังไม่มีประวัติ</p>
+                            ) : (
+                                <ul className="space-y-3">
+                                    {reviews.map((entry) => (
+                                        <li key={entry._id} className="rounded-lg border border-gray-100 bg-gray-50/60 p-3 text-xs">
+                                            <div className="flex items-center justify-between gap-2">
+                                                <span className="font-semibold text-gray-800">{REVIEW_ACTION_LABELS[entry.action] || entry.action}</span>
+                                                <span className="text-gray-500">{formatDateTime(entry.createdAt)}</span>
+                                            </div>
+                                            <p className="mt-1 text-gray-700">
+                                                {[entry.actor?.firstName, entry.actor?.lastName].filter(Boolean).join(' ') || 'อาจารย์'}
+                                                {' · '}คะแนน {formatScore(entry.before?.finalScore)} → <span className="font-semibold">{formatScore(entry.after?.finalScore)}</span>
+                                            </p>
+                                            {entry.reason && <p className="mt-1 whitespace-pre-wrap text-gray-600">{entry.reason}</p>}
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
+                        </section>
+                    </aside>
                 </div>
             ) : (
                 <>

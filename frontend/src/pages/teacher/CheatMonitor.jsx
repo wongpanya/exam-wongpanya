@@ -671,7 +671,8 @@ const CheatMonitor = () => {
                                         <p className="text-center text-gray-400 text-sm py-4">ไม่พบข้อมูลคำตอบ</p>
                                     ) : (
                                         studentLogs.exam.questions.map((q, i) => {
-                                            const isAiEssay = q.type === 'text' && q.gradingMode === 'ai';
+                                            const isManualEssay = q.type === 'text' && q.gradingMode === 'manual';
+                                            const isAiEssay = q.type === 'text' && (q.gradingMode === 'ai' || isManualEssay);
                                             const grading = studentLogs.gradingResults?.find(result => result.questionId === q.questionId);
                                             const answerRecord = studentLogs.answers?.find(a => a.questionId === q.questionId);
                                             const studentAnswer = answerRecord?.selectedAnswer;
@@ -701,7 +702,7 @@ const CheatMonitor = () => {
                                                              {isAiEssay
                                                                  ? (grading?.finalScore !== null && grading?.finalScore !== undefined
                                                                      ? `${grading.finalScore} / ${q.points} คะแนน`
-                                                                     : grading?.status === 'failed' ? 'ตรวจไม่สำเร็จ' : 'รอผล AI')
+                                                                     : grading?.status === 'failed' ? 'ตรวจไม่สำเร็จ' : isManualEssay ? 'รออาจารย์ตรวจ' : 'รอผล AI')
                                                                  : isCorrect ? `${q.points} / ${q.points} คะแนน` : `0 / ${q.points} คะแนน`}
                                                         </span>
                                                     </div>
@@ -735,7 +736,7 @@ const CheatMonitor = () => {
                                                                 onClick={() => navigate(`/teacher/exams/${id}/attempts/${studentLogs.attemptId}/grading/${q.questionId}${sessionId ? `?sessionId=${sessionId}` : ''}`)}
                                                                 className="mt-2 inline-flex items-center px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium"
                                                             >
-                                                                ดูรายละเอียดการตรวจ AI
+                                                                {isManualEssay ? 'ตรวจ / ให้คะแนน' : 'ดูรายละเอียดการตรวจ AI'}
                                                             </button>
                                                         )}
                                                     </div>
