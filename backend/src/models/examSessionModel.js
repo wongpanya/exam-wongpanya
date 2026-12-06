@@ -38,7 +38,7 @@ const examSessionSchema = new mongoose.Schema({
     },
     maxCheatEvents: {
         type: Number,
-        default: 1, // Suspend immediately on first violation
+        default: 3, // Suspend when violation count reaches quota (0 = disabled)
     },
     shuffleQuestions: {
         type: Boolean,

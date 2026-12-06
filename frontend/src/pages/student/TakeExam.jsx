@@ -2,7 +2,9 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import api from '../../config/api';
 import { useDialog } from '../../components/DialogProvider';
+import { useToast } from '../../components/ToastProvider';
 import useAntiCheat, { enterFullscreen, exitFullscreen, isMobileOrTabletDevice } from '../../hooks/useAntiCheat';
+import { getViolationLabel } from '../../utils/antiCheatHelpers';
 import { sanitizeHtml } from '../../utils/sanitizeHtml';
 import { 
     Clock, 
@@ -31,6 +33,7 @@ const TakeExam = () => {
     const { examId } = useParams();
     const navigate = useNavigate();
     const { showAlert } = useDialog();
+    const { toast } = useToast();
     const [exam, setExam] = useState(null);
     const [sessionInfo, setSessionInfo] = useState(null);
     const [answers, setAnswers] = useState({});
@@ -74,6 +77,10 @@ const TakeExam = () => {
 
     const [isMobile] = useState(() => isMobileOrTabletDevice());
     const [hasEnteredFullscreen, setHasEnteredFullscreen] = useState(false);
+    const [wasUnsuspended, setWasUnsuspended] = useState(false);
+    const [maxCheatEvents, setMaxCheatEvents] = useState(3);
+    const [activeWarningBanner, setActiveWarningBanner] = useState(null);
+    const maxCheatEventsRef = useRef(3);
     const lastViolationTimeRef = useRef(0);
 
     const handleSuspend = useCallback(() => {
@@ -81,17 +88,53 @@ const TakeExam = () => {
         setSuspended(true);
     }, []);
 
+    const handleViolation = useCallback(({ eventType, detail, count }) => {
+        const label = getViolationLabel(eventType, { isMobile, detail });
+        const limit = maxCheatEventsRef.current;
+
+        let message;
+        let variant = 'warning';
+        let duration = 5000;
+
+        if (limit > 0) {
+            const remaining = Math.max(0, limit - count);
+            if (remaining > 0) {
+                message = `แจ้งเตือน (${count}/${limit}): ตรวจพบ "${label}" — เหลือโอกาสอีก ${remaining} ครั้ง ก่อนถูกระงับการสอบ`;
+                variant = remaining <= 1 ? 'error' : 'warning';
+                duration = 6000;
+            } else {
+                message = `แจ้งเตือน (${count}/${limit}): ตรวจพบ "${label}" — ครบเกณฑ์ที่กำหนด กำลังระงับการสอบ`;
+                variant = 'error';
+                duration = 6000;
+            }
+        } else {
+            message = `แจ้งเตือน: ตรวจพบ "${label}" — พฤติกรรมนี้ถูกบันทึกไว้ในรายงานคุมสอบ`;
+        }
+
+        toast({ message, variant, duration });
+        setActiveWarningBanner({ message, variant, eventType, count, limit });
+    }, [isMobile, toast]);
+
     // Anti-cheat hook
-    const { cheatCount, isTabHidden, isFullscreen, warnings, resetCheatStatus } = useAntiCheat(
-        examId, 
-        !submitted && !suspended && (isMobile || hasEnteredFullscreen), 
-        handleSuspend
+    const {
+        cheatCount,
+        isTabHidden,
+        isFullscreen,
+        warnings,
+        resetCheatStatus,
+        syncCheatCount,
+        suppressAntiCheat,
+    } = useAntiCheat(
+        examId,
+        !submitted && !suspended && (isMobile || hasEnteredFullscreen),
+        { onSuspend: handleSuspend, onViolation: handleViolation }
     );
 
     const handleEnterFullscreen = async () => {
         const success = await enterFullscreen();
         if (success) {
             setHasEnteredFullscreen(true);
+            setWasUnsuspended(false);
         } else {
             await showAlert({
                 title: 'ไม่สามารถเข้าสู่โหมดเต็มจอได้',
@@ -183,6 +226,13 @@ const TakeExam = () => {
                 const { data } = await api.get(`/exam-sessions/${examId}/attempt`);
                 setExam(data.exam);
                 setSessionInfo(data.session);
+
+                const sessionLimit = data.session?.maxCheatEvents ?? 3;
+                setMaxCheatEvents(sessionLimit);
+                maxCheatEventsRef.current = sessionLimit;
+                if (typeof data.violationCount === 'number') {
+                    syncCheatCount(data.violationCount);
+                }
 
                 // Initialize answers from existing attempt
                 const existingAnswers = {};
@@ -363,6 +413,8 @@ const TakeExam = () => {
             );
 
             setSubmitted(true);
+            suppressAntiCheat();
+            setActiveWarningBanner(null);
             setResult({
                 score: data.score,
                 totalPoints: data.totalPoints,
@@ -383,7 +435,7 @@ const TakeExam = () => {
         } finally {
             setSubmitting(false);
         }
-    }, [examId, isOnline, isMobile, storageKey, showAlert, submitting, submitted, suspended]);
+    }, [examId, isOnline, isMobile, storageKey, showAlert, submitting, submitted, suspended, suppressAntiCheat]);
 
     const handleSubmit = useCallback((force = false) => {
         if (submitting || submitted || suspended) return;
@@ -409,6 +461,11 @@ const TakeExam = () => {
                 return data.status;
             }
 
+            if (typeof data.maxCheatEvents === 'number') {
+                setMaxCheatEvents(data.maxCheatEvents);
+                maxCheatEventsRef.current = data.maxCheatEvents;
+            }
+
             if (data.status === 'suspended') {
                 setSuspended(true);
             } else if (data.status === 'in-progress' || data.status === 'in_progress') {
@@ -419,6 +476,8 @@ const TakeExam = () => {
 
                 if (suspended) {
                     resetCheatStatus();
+                    setActiveWarningBanner(null);
+                    setWasUnsuspended(true);
                     setSuspended(false);
                 }
             }
@@ -434,7 +493,10 @@ const TakeExam = () => {
         const currentStatus = await checkStatus();
         if (currentStatus === 'in-progress' || currentStatus === 'in_progress') {
             if (!isMobile && !document.fullscreenElement) {
-                await enterFullscreen();
+                const entered = await enterFullscreen();
+                if (entered) {
+                    setWasUnsuspended(false);
+                }
             }
         }
         setCheckingStatus(false);
@@ -637,22 +699,11 @@ const TakeExam = () => {
                         </p>
                         <p className="text-gray-500 text-sm mb-4">
                             เหตุผลที่ถูกระงับ: {(() => {
-                                if (warnings.length === 0) return 'ไม่ทราบ';
+                                if (warnings.length === 0) {
+                                    return 'ทำผิดกฎการสอบครบตามเกณฑ์ที่กำหนด หรือถูกผู้คุมสอบระงับ';
+                                }
                                 const lastWarning = warnings[warnings.length - 1];
-                                const mapper = {
-                                    'tab_switch': isMobile ? 'สลับไปยังแอปอื่น / ออกจากหน้าจอสอบ' : 'สลับแท็บ / ออกจากหน้าต่างสอบ',
-                                    'blur': 'คลิกออกนอกหน้าต่างสอบ',
-                                    'copy': 'คัดลอกข้อความ',
-                                    'cut': 'ตัดข้อความ',
-                                    'paste': 'วางข้อความ',
-                                    'right_click': 'คลิกขวา',
-                                    'print_screen': 'แคปหน้าจอ (Print Screen)',
-                                    'devtools': 'เปิดหน้าต่างนักพัฒนา (DevTools)',
-                                    'forbidden_key': 'กดคีย์ต้องห้าม',
-                                    'fullscreen_exit': 'ออกจากโหมดเต็มจอ (Fullscreen)',
-                                    'split_screen': 'ตรวจพบการแบ่งหน้าจอ (Split Screen)',
-                                };
-                                return mapper[lastWarning.eventType] || lastWarning.detail || lastWarning.eventType || 'ไม่ทราบ';
+                                return getViolationLabel(lastWarning.eventType, { isMobile, detail: lastWarning.detail });
                             })()}
                         </p>
                         <div className="flex items-center justify-center gap-2 text-indigo-600 bg-indigo-50 py-2 px-4 rounded-full text-sm font-medium animate-pulse">
@@ -679,20 +730,42 @@ const TakeExam = () => {
                             <Maximize2 size={32} />
                         </div>
                         <h2 className="text-2xl font-bold text-gray-900 mb-2">
-                            {hasEnteredFullscreen ? 'อาจารย์ปลดล็อกแล้ว กรุณากลับเข้าสู่โหมดเต็มจอ' : 'เข้าสู่โหมดเต็มจอเพื่อเริ่มสอบ'}
+                            {wasUnsuspended
+                                ? 'อาจารย์ปลดล็อกแล้ว กรุณากลับเข้าสู่โหมดเต็มจอ'
+                                : hasEnteredFullscreen
+                                    ? 'กรุณากลับเข้าสู่โหมดเต็มจอเพื่อทำข้อสอบต่อ'
+                                    : 'เข้าสู่โหมดเต็มจอเพื่อเริ่มสอบ'}
                         </h2>
                         <p className="text-gray-600 text-sm leading-relaxed mb-6">
-                            {hasEnteredFullscreen ? (
+                            {wasUnsuspended ? (
                                 <>
                                     อาจารย์ได้ทำการปลดระงับการสอบของคุณแล้ว<br />
                                     กรุณากดปุ่มด้านล่างเพื่อ<strong>กลับเข้าสู่โหมดเต็มจอ</strong>และทำข้อสอบต่อ<br />
-                                    <span className="text-red-500 font-medium">* หากออกจากโหมดเต็มจออีก การสอบจะถูกระงับทันที</span>
+                                    <span className="text-red-500 font-medium">
+                                        {maxCheatEvents > 0
+                                            ? `* การออกจากโหมดเต็มจอจะถูกนับรวมในเกณฑ์แจ้งเตือน (ครบ ${maxCheatEvents} ครั้ง การสอบจะถูกระงับ)`
+                                            : '* พฤติกรรมการออกจากโหมดเต็มจอจะถูกบันทึกไว้ในรายงานคุมสอบ'}
+                                    </span>
+                                </>
+                            ) : hasEnteredFullscreen ? (
+                                <>
+                                    ระบบตรวจพบว่าคุณออกจากโหมดเต็มจอ (บันทึกการแจ้งเตือนแล้ว)<br />
+                                    กรุณากดปุ่มด้านล่างเพื่อ<strong>กลับเข้าสู่โหมดเต็มจอ</strong>และทำข้อสอบต่อ<br />
+                                    <span className="text-red-500 font-medium">
+                                        {maxCheatEvents > 0
+                                            ? `* หากทำผิดกฎครบ ${maxCheatEvents} ครั้ง การสอบจะถูกระงับอัตโนมัติ (ปัจจุบัน ${cheatCount}/${maxCheatEvents})`
+                                            : '* พฤติกรรมการออกจากโหมดเต็มจอจะถูกบันทึกไว้ในรายงานคุมสอบ'}
+                                    </span>
                                 </>
                             ) : (
                                 <>
                                     ระบบกำหนดให้ทำข้อสอบบนคอมพิวเตอร์ใน<strong>โหมดเต็มจอ (Fullscreen) 100%</strong> เท่านั้น<br />
                                     เพื่อป้องกันการแบ่งหน้าจอและเปิดแถบข้าง<br />
-                                    <span className="text-red-500 font-medium">* หากออกจากโหมดเต็มจอ หรือกดย่อหน้าต่าง การสอบจะถูกระงับทันที</span>
+                                    <span className="text-red-500 font-medium">
+                                        {maxCheatEvents > 0
+                                            ? `* หากออกจากโหมดเต็มจอหรือทำผิดกฎครบ ${maxCheatEvents} ครั้ง การสอบจะถูกระงับ`
+                                            : '* พฤติกรรมการออกจากโหมดเต็มจอจะถูกบันทึกไว้ในรายงานคุมสอบ'}
+                                    </span>
                                 </>
                             )}
                         </p>
@@ -763,12 +836,18 @@ const TakeExam = () => {
 
                         {cheatCount > 0 && (
                             <div
-                                className="flex items-center gap-1 px-2 py-1 rounded-md text-xs text-gray-600 bg-gray-100"
-                                title={`บันทึกการออกนอกหน้าต่างสอบ ${cheatCount} ครั้ง`}
+                                className={`flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium border ${
+                                    maxCheatEvents > 0 && cheatCount >= maxCheatEvents - 1
+                                        ? 'text-red-700 bg-red-50 border-red-200'
+                                        : 'text-amber-700 bg-amber-50 border-amber-200'
+                                }`}
+                                title={maxCheatEvents > 0
+                                    ? `แจ้งเตือนทำผิดกฎ ${cheatCount} จาก ${maxCheatEvents} ครั้ง`
+                                    : `บันทึกการแจ้งเตือน ${cheatCount} ครั้ง`}
                             >
-                                <Shield size={12} className="text-gray-500" />
+                                <Shield size={12} className={maxCheatEvents > 0 && cheatCount >= maxCheatEvents - 1 ? 'text-red-500' : 'text-amber-500'} />
                                 <span className="hidden sm:inline">แจ้งเตือน</span>
-                                <span>{cheatCount}</span>
+                                <span>{cheatCount}{maxCheatEvents > 0 ? `/${maxCheatEvents}` : ''}</span>
                             </div>
                         )}
 
@@ -785,6 +864,27 @@ const TakeExam = () => {
                     </div>
                 </div>
             </div>
+
+            {activeWarningBanner && !suspended && (
+                <div className={`rounded-xl border px-4 py-3 flex items-center justify-between gap-3 ${
+                    activeWarningBanner.variant === 'error'
+                        ? 'bg-red-50 border-red-200 text-red-800'
+                        : 'bg-amber-50 border-amber-200 text-amber-800'
+                }`}>
+                    <div className="flex items-center gap-2.5 text-xs sm:text-sm font-medium">
+                        <AlertTriangle size={18} className={activeWarningBanner.variant === 'error' ? 'text-red-600 shrink-0' : 'text-amber-600 shrink-0'} />
+                        <span>{activeWarningBanner.message}</span>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => setActiveWarningBanner(null)}
+                        className="p-1 rounded-lg hover:bg-black/5 transition shrink-0 cursor-pointer"
+                        aria-label="ปิดการแจ้งเตือน"
+                    >
+                        <X size={16} />
+                    </button>
+                </div>
+            )}
 
             {error && (
                 <div className="bg-red-50 border border-red-200 rounded-lg p-3">

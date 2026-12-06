@@ -11,7 +11,7 @@ const startSessionSchema = z.object({
     qrRefreshEnabled: z.boolean().default(true),
     shuffleQuestions: z.boolean().default(false),
     shuffleChoices: z.boolean().default(false),
-    maxCheatEvents: z.number().min(0).max(100).default(1),
+    maxCheatEvents: z.number().min(0).max(100).default(3),
     cheatConfig: z.object({
         tabSwitch: z.boolean().default(false),
         windowBlur: z.boolean().default(false),

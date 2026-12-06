@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import api from '../config/api';
+import { VIOLATION_TYPES, detectMobileSplitScreen } from '../utils/antiCheatHelpers';
 
 export const isMobileOrTabletDevice = () => {
     if (typeof window === 'undefined') return false;
@@ -56,14 +57,10 @@ const FORBIDDEN_KEYS = [
     { key: 'PrintScreen', ctrl: false, shift: false },
 ];
 
-// Event types that count as violations (should trigger immediate flush)
-const VIOLATION_TYPES = new Set([
-    'tab_switch', 'blur', 'copy', 'cut', 'paste',
-    'right_click', 'print_screen', 'devtools', 'forbidden_key',
-    'fullscreen_exit', 'split_screen'
-]);
+const BLUR_GRACE_MS = 1500;
+const SPLIT_SCREEN_COOLDOWN_MS = 15000;
 
-const useAntiCheat = (examId, enabled = true, onSuspend) => {
+const useAntiCheat = (examId, enabled = true, { onSuspend, onViolation } = {}) => {
     const [cheatCount, setCheatCount] = useState(0);
     const [isTabHidden, setIsTabHidden] = useState(false);
     const [warnings, setWarnings] = useState([]);
@@ -76,7 +73,15 @@ const useAntiCheat = (examId, enabled = true, onSuspend) => {
     const logQueueRef = useRef([]);
     const flushTimerRef = useRef(null);
     const urgentFlushTimerRef = useRef(null);
+    const blurGraceTimerRef = useRef(null);
+    const cheatCountRef = useRef(0);
+    const suppressRef = useRef(false);
+    const wasFullscreenRef = useRef(false);
+    const lastTabSwitchTimeRef = useRef(0);
+    const wasSplitScreenRef = useRef(false);
+    const lastSplitScreenTimeRef = useRef(0);
     const onSuspendRef = useRef(onSuspend);
+    const onViolationRef = useRef(onViolation);
 
     // Keep isFullscreen in sync with document state
     useEffect(() => {
@@ -93,22 +98,50 @@ const useAntiCheat = (examId, enabled = true, onSuspend) => {
         };
     }, []);
 
-    // Keep onSuspend ref current to avoid stale closures
+    // Keep callback refs current to avoid stale closures
     useEffect(() => {
         onSuspendRef.current = onSuspend;
     }, [onSuspend]);
 
-    const addWarning = (eventType, detail) => {
-        const warning = {
-            eventType,
-            detail,
-            timestamp: new Date().toISOString(),
-        };
-        setWarnings(prev => [...prev.slice(-19), warning]); // Keep last 20
-        setCheatCount(prev => prev + 1);
-    };
+    useEffect(() => {
+        onViolationRef.current = onViolation;
+    }, [onViolation]);
+
+    const syncCheatCount = useCallback((count) => {
+        if (typeof count === 'number' && Number.isFinite(count)) {
+            cheatCountRef.current = count;
+            setCheatCount(count);
+        }
+    }, []);
+
+    const suppressAntiCheat = useCallback(() => {
+        suppressRef.current = true;
+        logQueueRef.current = [];
+        if (blurGraceTimerRef.current) {
+            clearTimeout(blurGraceTimerRef.current);
+            blurGraceTimerRef.current = null;
+        }
+        if (urgentFlushTimerRef.current) {
+            clearTimeout(urgentFlushTimerRef.current);
+            urgentFlushTimerRef.current = null;
+        }
+    }, []);
 
     const resetCheatStatus = useCallback(() => {
+        logQueueRef.current = [];
+        if (blurGraceTimerRef.current) {
+            clearTimeout(blurGraceTimerRef.current);
+            blurGraceTimerRef.current = null;
+        }
+        if (urgentFlushTimerRef.current) {
+            clearTimeout(urgentFlushTimerRef.current);
+            urgentFlushTimerRef.current = null;
+        }
+        suppressRef.current = false;
+        wasSplitScreenRef.current = false;
+        lastSplitScreenTimeRef.current = 0;
+        lastTabSwitchTimeRef.current = 0;
+        cheatCountRef.current = 0;
         setCheatCount(0);
         setWarnings([]);
         setIsTabHidden(false);
@@ -127,26 +160,50 @@ const useAntiCheat = (examId, enabled = true, onSuspend) => {
                 { events }
             );
 
+            if (typeof data.violationCount === 'number') {
+                cheatCountRef.current = data.violationCount;
+                setCheatCount(data.violationCount);
+            }
+
             if (data.suspendStatus === 'suspended' && onSuspendRef.current) {
                 onSuspendRef.current();
             }
         } catch {
-            // If network fails, put events back in queue
-            logQueueRef.current = [...events, ...logQueueRef.current];
+            // If network fails and exam is still active, put events back in queue
+            if (!suppressRef.current) {
+                logQueueRef.current = [...events, ...logQueueRef.current];
+            }
         }
     }, [examId]);
 
     // Queue log and flush periodically (or immediately for violations)
     const logEvent = useCallback((eventType, detail = '') => {
-        logQueueRef.current.push({ eventType, detail });
-        addWarning(eventType, detail);
+        if (suppressRef.current) return;
 
-        // If this is an immediate suspension event, flush immediately without delay
+        logQueueRef.current.push({ eventType, detail });
+
+        // Only count real violations (never count 'focus' resume events)
+        if (!VIOLATION_TYPES.has(eventType)) {
+            return;
+        }
+
+        const nextCount = cheatCountRef.current + 1;
+        cheatCountRef.current = nextCount;
+        setCheatCount(nextCount);
+        setWarnings(prev => [
+            ...prev.slice(-19),
+            { eventType, detail, timestamp: new Date().toISOString() },
+        ]);
+
+        if (onViolationRef.current) {
+            onViolationRef.current({ eventType, detail, count: nextCount });
+        }
+
         if (eventType === 'fullscreen_exit' || eventType === 'split_screen') {
             if (urgentFlushTimerRef.current) clearTimeout(urgentFlushTimerRef.current);
             flushLogs();
-        } else if (VIOLATION_TYPES.has(eventType)) {
-            // Otherwise if violation event, flush quickly (1s debounce to batch rapid events)
+        } else {
+            // Debounce rapid violation events slightly to batch them
             if (urgentFlushTimerRef.current) clearTimeout(urgentFlushTimerRef.current);
             urgentFlushTimerRef.current = setTimeout(() => {
                 flushLogs();
@@ -157,53 +214,109 @@ const useAntiCheat = (examId, enabled = true, onSuspend) => {
     useEffect(() => {
         if (!enabled || !examId) return;
 
-        // Regular flush every 10 seconds for non-urgent events
+        suppressRef.current = false;
+        wasFullscreenRef.current = !!(document.fullscreenElement || document.webkitFullscreenElement);
+
+        const isDesktopOutsideFullscreen = () => (
+            !isMobile && !(document.fullscreenElement || document.webkitFullscreenElement)
+        );
+
+        // Regular flush every 10 seconds for non-urgent events (e.g. 'focus')
         flushTimerRef.current = setInterval(flushLogs, 10000);
 
         // --- Visibility Change (Tab Switch / App Switch) ---
         const handleVisibilityChange = () => {
+            if (suppressRef.current) return;
+
             if (document.hidden) {
+                // Cancel any pending blur grace timer so tab_switch + blur do not double-count
+                if (blurGraceTimerRef.current) {
+                    clearTimeout(blurGraceTimerRef.current);
+                    blurGraceTimerRef.current = null;
+                }
+                if (isDesktopOutsideFullscreen()) return;
+                lastTabSwitchTimeRef.current = Date.now();
                 setIsTabHidden(true);
                 logEvent('tab_switch', isMobile ? 'App switched / hidden' : 'Tab hidden');
             } else {
                 setIsTabHidden(false);
-                logEvent('focus', isMobile ? 'App resumed' : 'Tab visible again');
+                if (!isDesktopOutsideFullscreen()) {
+                    logEvent('focus', isMobile ? 'App resumed' : 'Tab visible again');
+                }
             }
         };
 
-        // --- Window Blur ---
+        // --- Window Blur (with 1.5s grace period to ignore brief OS notifications/popups) ---
         const handleBlur = () => {
-            logEvent('blur', 'Window lost focus');
+            if (suppressRef.current || document.hidden || isDesktopOutsideFullscreen()) return;
+
+            if (blurGraceTimerRef.current) {
+                clearTimeout(blurGraceTimerRef.current);
+            }
+            blurGraceTimerRef.current = setTimeout(() => {
+                blurGraceTimerRef.current = null;
+                if (!suppressRef.current && !document.hidden && !document.hasFocus() && !isDesktopOutsideFullscreen()) {
+                    logEvent('blur', 'Window lost focus');
+                }
+            }, BLUR_GRACE_MS);
         };
 
-        // --- Fullscreen Violation (Desktop Only) ---
+        const handleFocus = () => {
+            if (blurGraceTimerRef.current) {
+                clearTimeout(blurGraceTimerRef.current);
+                blurGraceTimerRef.current = null;
+            }
+        };
+
+        // --- Fullscreen Violation (Desktop Only, counts toward unified quota) ---
         const handleFullscreenViolation = () => {
             const isFS = !!(document.fullscreenElement || document.webkitFullscreenElement);
-            if (!isMobile && !isFS) {
-                logEvent('fullscreen_exit', 'Exited fullscreen mode');
-                if (onSuspendRef.current) {
-                    onSuspendRef.current();
+            const wasFS = wasFullscreenRef.current;
+            wasFullscreenRef.current = isFS;
+
+            if (!isMobile && wasFS && !isFS && !suppressRef.current) {
+                // Avoid double-counting if Alt+Tab already fired tab_switch moments ago
+                if (document.hidden || Date.now() - lastTabSwitchTimeRef.current < 500) {
+                    return;
                 }
+                logEvent('fullscreen_exit', 'Exited fullscreen mode');
             }
         };
 
-        // --- Mobile Split Screen Detection ---
+        // --- Mobile Split Screen Detection (counts toward unified quota) ---
         let splitScreenDebounceTimer = null;
         const checkMobileSplitScreen = () => {
-            if (!isMobile) return;
-            const isLandscape = window.innerWidth > window.innerHeight;
-            const sWidth = window.screen.width || 0;
-            const sHeight = window.screen.height || 0;
-            const sAvailWidth = window.screen.availWidth || 0;
-            let expectedWidth = sAvailWidth || sWidth;
-            if (sWidth && sHeight) {
-                expectedWidth = isLandscape ? Math.max(sWidth, sHeight) : Math.min(sWidth, sHeight);
-            }
-            if (expectedWidth > 0 && window.innerWidth < expectedWidth * 0.6) {
-                logEvent('split_screen', `Split screen detected: ${window.innerWidth}px (screen: ${expectedWidth}px)`);
-                if (onSuspendRef.current) {
-                    onSuspendRef.current();
+            if (!isMobile || suppressRef.current) return;
+
+            const activeEl = document.activeElement;
+            const isEditableFocused = Boolean(
+                activeEl && (['INPUT', 'TEXTAREA'].includes(activeEl.tagName) || activeEl.isContentEditable)
+            );
+
+            const detection = detectMobileSplitScreen({
+                innerWidth: window.innerWidth,
+                innerHeight: window.innerHeight,
+                screenWidth: window.screen?.width || 0,
+                screenHeight: window.screen?.height || 0,
+                screenAvailWidth: window.screen?.availWidth || 0,
+                devicePixelRatio: window.devicePixelRatio || 1,
+                orientationType: window.screen?.orientation?.type || '',
+                isLandscapeMedia: typeof window.matchMedia === 'function'
+                    ? window.matchMedia('(orientation: landscape)').matches
+                    : null,
+                visualViewportHeight: window.visualViewport?.height || null,
+                isEditableFocused,
+            });
+
+            if (detection.isSplitScreen) {
+                const now = Date.now();
+                if (!wasSplitScreenRef.current || now - lastSplitScreenTimeRef.current >= SPLIT_SCREEN_COOLDOWN_MS) {
+                    wasSplitScreenRef.current = true;
+                    lastSplitScreenTimeRef.current = now;
+                    logEvent('split_screen', `Split screen detected: ${window.innerWidth}px (screen: ${detection.expectedWidth}px)`);
                 }
+            } else {
+                wasSplitScreenRef.current = false;
             }
         };
 
@@ -217,23 +330,31 @@ const useAntiCheat = (examId, enabled = true, onSuspend) => {
         // --- Copy/Cut/Paste ---
         const handleCopy = (e) => {
             e.preventDefault();
-            logEvent('copy', 'Attempted copy');
+            if (!isDesktopOutsideFullscreen()) {
+                logEvent('copy', 'Attempted copy');
+            }
         };
 
         const handleCut = (e) => {
             e.preventDefault();
-            logEvent('cut', 'Attempted cut');
+            if (!isDesktopOutsideFullscreen()) {
+                logEvent('cut', 'Attempted cut');
+            }
         };
 
         const handlePaste = (e) => {
             e.preventDefault();
-            logEvent('paste', 'Attempted paste');
+            if (!isDesktopOutsideFullscreen()) {
+                logEvent('paste', 'Attempted paste');
+            }
         };
 
         // --- Right Click ---
         const handleContextMenu = (e) => {
             e.preventDefault();
-            logEvent('right_click', 'Attempted right click');
+            if (!isDesktopOutsideFullscreen()) {
+                logEvent('right_click', 'Attempted right click');
+            }
         };
 
         // --- Forbidden Keys ---
@@ -246,12 +367,14 @@ const useAntiCheat = (examId, enabled = true, onSuspend) => {
                     e.preventDefault();
                     e.stopPropagation();
 
-                    if (e.key === 'PrintScreen') {
-                        logEvent('print_screen', 'PrintScreen pressed');
-                    } else if (e.key === 'F12') {
-                        logEvent('devtools', 'F12 pressed');
-                    } else {
-                        logEvent('forbidden_key', `${e.ctrlKey ? 'Ctrl+' : ''}${e.shiftKey ? 'Shift+' : ''}${e.key}`);
+                    if (!isDesktopOutsideFullscreen()) {
+                        if (e.key === 'PrintScreen') {
+                            logEvent('print_screen', 'PrintScreen pressed');
+                        } else if (e.key === 'F12') {
+                            logEvent('devtools', 'F12 pressed');
+                        } else {
+                            logEvent('forbidden_key', `${e.ctrlKey ? 'Ctrl+' : ''}${e.shiftKey ? 'Shift+' : ''}${e.key}`);
+                        }
                     }
                     return;
                 }
@@ -261,6 +384,7 @@ const useAntiCheat = (examId, enabled = true, onSuspend) => {
         // Attach listeners
         document.addEventListener('visibilitychange', handleVisibilityChange);
         window.addEventListener('blur', handleBlur);
+        window.addEventListener('focus', handleFocus);
         document.addEventListener('copy', handleCopy);
         document.addEventListener('cut', handleCut);
         document.addEventListener('paste', handlePaste);
@@ -277,9 +401,9 @@ const useAntiCheat = (examId, enabled = true, onSuspend) => {
         }
 
         return () => {
-            // Cleanup
             document.removeEventListener('visibilitychange', handleVisibilityChange);
             window.removeEventListener('blur', handleBlur);
+            window.removeEventListener('focus', handleFocus);
             document.removeEventListener('copy', handleCopy);
             document.removeEventListener('cut', handleCut);
             document.removeEventListener('paste', handlePaste);
@@ -295,11 +419,14 @@ const useAntiCheat = (examId, enabled = true, onSuspend) => {
                 if (splitScreenDebounceTimer) clearTimeout(splitScreenDebounceTimer);
             }
 
+            if (blurGraceTimerRef.current) clearTimeout(blurGraceTimerRef.current);
             if (flushTimerRef.current) clearInterval(flushTimerRef.current);
             if (urgentFlushTimerRef.current) clearTimeout(urgentFlushTimerRef.current);
 
-            // Flush remaining logs
-            flushLogs();
+            // Flush remaining logs only if not intentionally suppressed (e.g. post-submit)
+            if (!suppressRef.current && logQueueRef.current.length > 0) {
+                flushLogs();
+            }
         };
     }, [enabled, examId, isMobile, logEvent, flushLogs]);
 
@@ -310,6 +437,8 @@ const useAntiCheat = (examId, enabled = true, onSuspend) => {
         isMobile,
         warnings,
         resetCheatStatus,
+        syncCheatCount,
+        suppressAntiCheat,
     };
 };
 

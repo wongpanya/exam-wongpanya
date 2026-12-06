@@ -7,6 +7,20 @@
  * Key format: "sessionId:studentId"
  */
 
+const VIOLATION_EVENT_TYPES = [
+    'tab_switch',
+    'blur',
+    'copy',
+    'cut',
+    'paste',
+    'right_click',
+    'print_screen',
+    'devtools',
+    'forbidden_key',
+    'fullscreen_exit',
+    'split_screen',
+];
+
 const violationCounts = new Map();
 const MAX_ENTRIES = 50000;
 
@@ -18,23 +32,43 @@ function makeKey(sessionId, studentId) {
  * เพิ่ม violation count แล้ว return count ปัจจุบัน
  * ใช้ async/await ในการ lazy load ข้อมูลตัวนับทุจริตจาก DB หากไม่มีอยู่ในหน่วยความจำ (กรณี Server Restart)
  */
-async function increment(sessionId, studentId, amount = 1) {
+async function increment(sessionId, studentId, amount = 1, options = {}) {
+    const {
+        alreadyPersisted = false,
+        allowedEventTypes = VIOLATION_EVENT_TYPES,
+        countFromDB = null,
+    } = options;
+
     const key = makeKey(sessionId, studentId);
 
     // Lazy load: หากยังไม่มีประวัติในหน่วยความจำ ให้ดึงจำนวนเหตุการณ์ทุจริตที่ยังไม่ได้เคลียร์จาก DB
     if (!violationCounts.has(key)) {
-        const CheatingLog = require('../models/cheatingLogModel');
-        const count = await CheatingLog.countDocuments({
-            session: sessionId,
-            student: studentId,
-            isResolved: { $ne: true }
-        });
-        violationCounts.set(key, count);
-    }
+        let dbCount;
+        if (typeof countFromDB === 'function') {
+            dbCount = await countFromDB(sessionId, studentId, allowedEventTypes);
+        } else {
+            const CheatingLog = require('../models/cheatingLogModel');
+            dbCount = await CheatingLog.countDocuments({
+                session: sessionId,
+                student: studentId,
+                isResolved: { $ne: true },
+                eventType: { $in: allowedEventTypes },
+            });
+        }
 
-    if (violationCounts.size >= MAX_ENTRIES) {
-        const firstKey = violationCounts.keys().next().value;
-        violationCounts.delete(firstKey);
+        if (violationCounts.size >= MAX_ENTRIES) {
+            const firstKey = violationCounts.keys().next().value;
+            violationCounts.delete(firstKey);
+        }
+
+        const next = violationCounts.has(key)
+            ? (alreadyPersisted
+                ? Math.max(violationCounts.get(key) || 0, dbCount)
+                : (violationCounts.get(key) || 0) + amount)
+            : (alreadyPersisted ? dbCount : dbCount + amount);
+
+        violationCounts.set(key, next);
+        return next;
     }
 
     const current = violationCounts.get(key) || 0;
@@ -85,7 +119,13 @@ function size() {
 async function initFromDB(sessionId) {
     const CheatingLog = require('../models/cheatingLogModel');
     const counts = await CheatingLog.aggregate([
-        { $match: { session: new (require('mongoose').Types.ObjectId)(sessionId), isResolved: { $ne: true } } },
+        {
+            $match: {
+                session: new (require('mongoose').Types.ObjectId)(sessionId),
+                isResolved: { $ne: true },
+                eventType: { $in: VIOLATION_EVENT_TYPES },
+            }
+        },
         { $group: { _id: '$student', count: { $sum: 1 } } },
     ]);
     counts.forEach(c => {
@@ -95,6 +135,7 @@ async function initFromDB(sessionId) {
 }
 
 module.exports = {
+    VIOLATION_EVENT_TYPES,
     increment,
     get,
     reset,

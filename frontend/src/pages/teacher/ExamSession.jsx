@@ -26,7 +26,7 @@ const ExamSession = () => {
     const [shuffleQuestions, setShuffleQuestions] = useState(false);
     const [shuffleChoices, setShuffleChoices] = useState(false);
 
-    const [maxCheatEvents, setMaxCheatEvents] = useState(1);
+    const [maxCheatEvents, setMaxCheatEvents] = useState(3);
     const [refreshDisabled, setRefreshDisabled] = useState(false);
     const [codeVisible, setCodeVisible] = useState(false);
     const [linkCopied, setLinkCopied] = useState(false);
@@ -87,7 +87,7 @@ const ExamSession = () => {
                     setQrRefreshEnabled(statusRes.data.qrRefreshEnabled !== false);
                     setShuffleQuestions(statusRes.data.shuffleQuestions || false);
                     setShuffleChoices(statusRes.data.shuffleChoices || false);
-                    setMaxCheatEvents(statusRes.data.maxCheatEvents || 1);
+                    setMaxCheatEvents(statusRes.data.maxCheatEvents ?? 3);
                     setShowSettings(false);
                     await fetchQR();
                     await fetchStudents();
@@ -339,11 +339,12 @@ const ExamSession = () => {
                             {[
                                 'สลับแท็บ / ย่อหน้าต่าง',
                                 'คลิกนอกหน้าต่าง (Blur)',
+                                'ออกจากโหมดเต็มจอ / แบ่งหน้าจอ',
                                 'คัดลอก / วาง (Copy/Paste)',
                                 'คลิกขวา (Right Click)',
                                 'จับภาพหน้าจอ (PrintScreen)',
                                 'เปิด DevTools (F12)',
-                                'กดปุ่มลัดต้องห้าม (Ctrl+C, etc.)'
+                                'กดปุ่มลัดต้องห้าม (Ctrl+P, Ctrl+U, F12 ฯลฯ)'
                             ].map((label, index) => (
                                 <div key={index} className="flex items-center gap-2">
                                     <Shield size={14} className="text-gray-400" />
@@ -359,7 +360,7 @@ const ExamSession = () => {
                                     type="checkbox"
                                     className="hidden"
                                     checked={maxCheatEvents > 0}
-                                    onChange={(e) => setMaxCheatEvents(e.target.checked ? 1 : 0)}
+                                    onChange={(e) => setMaxCheatEvents(e.target.checked ? 3 : 0)}
                                 />
                                 <div className={`relative w-10 h-5 rounded-full transition ${maxCheatEvents > 0 ? 'bg-red-500' : 'bg-gray-300'}`}>
                                     <div className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${maxCheatEvents > 0 ? 'translate-x-5' : ''}`} />

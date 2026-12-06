@@ -21,8 +21,8 @@ const EVENT_CONFIG = {
     print_screen: { label: 'PrintScreen', color: '#dc2626', bg: '#fef2f2', icon: Keyboard },
     devtools: { label: 'DevTools', color: '#dc2626', bg: '#fef2f2', icon: Keyboard },
     forbidden_key: { label: 'ปุ่มต้องห้าม', color: '#dc2626', bg: '#fef2f2', icon: Keyboard },
-    fullscreen_exit: { label: 'ออกจากเต็มจอ', color: '#dc2626', bg: '#fef2f2', icon: Monitor, immediate: true },
-    split_screen: { label: 'แบ่งหน้าจอ', color: '#dc2626', bg: '#fef2f2', icon: Monitor, immediate: true },
+    fullscreen_exit: { label: 'ออกจากเต็มจอ', color: '#dc2626', bg: '#fef2f2', icon: Monitor, highSeverity: true },
+    split_screen: { label: 'แบ่งหน้าจอ', color: '#dc2626', bg: '#fef2f2', icon: Monitor, highSeverity: true },
 };
 
 const POLL_INTERVAL = 5000;
@@ -467,11 +467,6 @@ const CheatMonitor = () => {
                                             </div>
                                             <p className="text-xs text-gray-500 mt-0.5 flex items-center gap-1.5 flex-wrap">
                                                 <span className="font-medium" style={{ color: config.color }}>{config.label}</span>
-                                                {config.immediate && (
-                                                    <span className="px-1.5 py-0.2 bg-red-100 text-red-700 text-[10px] font-bold rounded">
-                                                        ระงับทันที
-                                                    </span>
-                                                )}
                                                 {log.detail && <span className="text-gray-400"> • {log.detail}</span>}
                                             </p>
                                         </div>
@@ -637,21 +632,16 @@ const CheatMonitor = () => {
                                     ) : (
                                         studentLogs.logs.map((log, i) => {
                                             const config = EVENT_CONFIG[log.eventType] || {};
-                                            const isImmediate = config.immediate || log.eventType === 'fullscreen_exit' || log.eventType === 'split_screen';
+                                            const isHighSeverity = Boolean(config.highSeverity || log.eventType === 'devtools' || log.eventType === 'print_screen');
                                             return (
                                                 <div key={i} className="flex gap-3">
                                                     <div className="flex flex-col items-center">
-                                                        <div className={`w-2 h-2 rounded-full ${isImmediate ? 'bg-red-500' : 'bg-gray-300'} mt-2`} />
+                                                        <div className={`w-2 h-2 rounded-full ${isHighSeverity ? 'bg-red-500' : 'bg-gray-300'} mt-2`} />
                                                         {i !== (studentLogs.logs.length - 1) && <div className="w-0.5 h-full bg-gray-100 -mb-2" />}
                                                     </div>
                                                     <div className="pb-4">
                                                         <div className="flex items-center gap-2 flex-wrap">
                                                             <p className="text-sm font-medium text-gray-900">{config.label || log.eventType}</p>
-                                                            {isImmediate && (
-                                                                <span className="px-1.5 py-0.5 bg-red-100 text-red-700 text-[10px] font-bold rounded">
-                                                                    เกณฑ์ระงับทันที
-                                                                </span>
-                                                            )}
                                                             {log.isResolved && (
                                                                 <span className="px-1.5 py-0.5 bg-gray-100 text-gray-500 text-[10px] font-medium rounded">
                                                                     เคลียร์แล้ว (รอบก่อนหน้า)

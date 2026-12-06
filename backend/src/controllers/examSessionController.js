@@ -10,6 +10,12 @@ const GradingRun = require('../models/gradingRunModel');
 const GradingReviewLog = require('../models/gradingReviewLogModel');
 const { generateQRToken, parseQRToken, verifyQRToken } = require('../utils/qrToken');
 const cheatTracker = require('../utils/cheatTracker');
+const {
+    DEFAULT_MAX_CHEAT_EVENTS,
+    getEnabledViolationTypes,
+    getMaxCheatEvents,
+    shouldSuspendForCount,
+} = require('../utils/antiCheatPolicy');
 const { getIO } = require('../config/socket');
 const { prepareAttemptGrading } = require('../services/grading/gradingService');
 const { wakeGradingWorker } = require('../services/grading/gradingWorker');
@@ -165,25 +171,6 @@ const finishExamSession = async (session, { requestedBy = null } = {}) => {
     return session;
 };
 
-/**
- * Check if a cheat detection type is enabled in session config.
- * If cheatConfig is missing, empty, or has ALL values false (legacy sessions),
- * treat all types as enabled (backward-compatible default).
- */
-const isCheatTypeEnabled = (session, configKey) => {
-    if (!configKey) return false;
-    const config = session.cheatConfig;
-    // No config at all → all enabled
-    if (!config) return true;
-    // If the specific key is explicitly true, it's enabled
-    if (config[configKey] === true) return true;
-    // If it's explicitly false, check if ALL keys are false (legacy default)
-    // If so, treat as "no config set" → all enabled
-    const allKeys = ['tabSwitch', 'windowBlur', 'copyPaste', 'rightClick', 'printScreen', 'devTools', 'forbiddenKeys'];
-    const allFalse = allKeys.every(k => config[k] !== true);
-    return allFalse; // If all are false (legacy), treat all as enabled
-};
-
 // @desc    Start an exam session
 // @route   POST /api/exam-sessions/:examId/start
 // @access  Private/Teacher
@@ -244,7 +231,7 @@ const startExam = asyncHandler(async (req, res) => {
         shuffleQuestions: shuffleQuestions || false,
         shuffleChoices: shuffleChoices || false,
         cheatConfig: cheatConfig && Object.keys(cheatConfig).length > 0 ? cheatConfig : defaultCheatConfig,
-        maxCheatEvents: maxCheatEvents !== undefined ? maxCheatEvents : 1,
+        maxCheatEvents: maxCheatEvents !== undefined ? maxCheatEvents : DEFAULT_MAX_CHEAT_EVENTS,
     });
     invalidateSessionCache(exam._id);
     historyCache.del('exam_history_' + exam._id);
@@ -674,6 +661,13 @@ const getAttempt = asyncHandler(async (req, res) => {
         safeAttempt.finalScore = null;
     }
 
+    const violationCount = await CheatingLog.countDocuments({
+        session: session._id,
+        student: req.user._id,
+        isResolved: { $ne: true },
+        eventType: { $ne: 'focus' },
+    });
+
     res.json({
         attempt: safeAttempt,
         exam: {
@@ -686,7 +680,9 @@ const getAttempt = asyncHandler(async (req, res) => {
             _id: session._id,
             startedAt: session.startedAt,
             status: session.status,
+            maxCheatEvents: getMaxCheatEvents(session),
         },
+        violationCount,
         sessionStatus: session.status,
     });
 });
@@ -862,40 +858,21 @@ const logCheatEvent = asyncHandler(async (req, res) => {
         timestamp: Date.now(),
     });
 
-    // Check for Auto-Suspend using in-memory tracker
+    // Check for Auto-Suspend using unified violation quota
     let suspendStatus = null;
+    const allowedEventTypes = getEnabledViolationTypes(session);
+    const limit = getMaxCheatEvents(session);
+    let currentViolationCount = cheatTracker.get(session._id.toString(), req.user._id.toString());
+    let shouldSuspend = false;
 
-    const configKeyMap = {
-        'tab_switch': 'tabSwitch',
-        'blur': 'windowBlur',
-        'copy': 'copyPaste',
-        'cut': 'copyPaste',
-        'paste': 'copyPaste',
-        'right_click': 'rightClick',
-        'print_screen': 'printScreen',
-        'devtools': 'devTools',
-        'forbidden_key': 'forbiddenKeys',
-        'fullscreen_exit': 'windowBlur',
-        'split_screen': 'windowBlur',
-    };
-
-    const isImmediateSuspend = eventType === 'fullscreen_exit' || eventType === 'split_screen';
-    let shouldSuspend = isImmediateSuspend;
-
-    if (!isImmediateSuspend) {
-        const configKey = configKeyMap[eventType];
-        if (isCheatTypeEnabled(session, configKey)) {
-            const currentViolationCount = await cheatTracker.increment(
-                session._id.toString(),
-                req.user._id.toString()
-            );
-
-            const limit = (session.maxCheatEvents === undefined || session.maxCheatEvents === null) ? 1 : session.maxCheatEvents;
-
-            if (limit > 0 && currentViolationCount >= limit) {
-                shouldSuspend = true;
-            }
-        }
+    if (allowedEventTypes.includes(eventType)) {
+        currentViolationCount = await cheatTracker.increment(
+            session._id.toString(),
+            req.user._id.toString(),
+            1,
+            { alreadyPersisted: true, allowedEventTypes }
+        );
+        shouldSuspend = shouldSuspendForCount(currentViolationCount, limit);
     }
 
     if (shouldSuspend) {
@@ -934,7 +911,12 @@ const logCheatEvent = asyncHandler(async (req, res) => {
     });
 
     cheatLogCache.del('cheat_logs_' + session._id);
-    res.status(201).json({ ...log.toObject(), suspendStatus });
+    res.status(201).json({
+        ...log.toObject(),
+        suspendStatus,
+        violationCount: currentViolationCount,
+        maxCheatEvents: limit,
+    });
 });
 
 // @desc    Get cheat logs for teacher
@@ -980,7 +962,13 @@ const getCheatLogs = asyncHandler(async (req, res) => {
                     _id: '$student',
                     totalCount: { $sum: 1 },
                     count: {
-                        $sum: { $cond: [{ $eq: ['$isResolved', true] }, 0, 1] }
+                        $sum: {
+                            $cond: [
+                                { $and: [{ $ne: ['$isResolved', true] }, { $ne: ['$eventType', 'focus'] }] },
+                                1,
+                                0
+                            ]
+                        }
                     }
                 }
             },
@@ -1030,7 +1018,7 @@ const getCheatLogs = asyncHandler(async (req, res) => {
         totalEvents: logs.length,
         sessionStatus: session.status,
         session: session._id,
-        maxCheatEvents: session.maxCheatEvents !== undefined && session.maxCheatEvents !== null ? session.maxCheatEvents : 1,
+        maxCheatEvents: getMaxCheatEvents(session),
         cheatConfig: session.cheatConfig,
     };
     cheatLogCache.set(cacheKey, responsePayload, session.status === 'ended' ? 60 : 8);
@@ -1067,7 +1055,8 @@ const getStudentCheatLogs = asyncHandler(async (req, res) => {
     const unresolvedCount = await CheatingLog.countDocuments({
         session: session._id,
         student: req.params.studentId,
-        isResolved: { $ne: true }
+        isResolved: { $ne: true },
+        eventType: { $ne: 'focus' },
     });
 
     const attempt = await ExamAttempt.findOne({
@@ -1101,7 +1090,7 @@ const getStudentCheatLogs = asyncHandler(async (req, res) => {
         submittedAt: attempt.submittedAt,
         logs,
         unresolvedCount,
-        maxCheatEvents: session.maxCheatEvents !== undefined && session.maxCheatEvents !== null ? session.maxCheatEvents : 1,
+        maxCheatEvents: getMaxCheatEvents(session),
         cheatConfig: session.cheatConfig,
     });
 });
@@ -1342,6 +1331,7 @@ const getMyAttemptStatus = asyncHandler(async (req, res) => {
         status: attempt.status,
         gradingStatus: attempt.gradingStatus,
         sessionStatus: session.status,
+        maxCheatEvents: getMaxCheatEvents(session),
         score: effectiveScore,
         totalPoints: attempt.totalPoints,
         percentage,
@@ -1419,44 +1409,25 @@ const logCheatEventBatch = asyncHandler(async (req, res) => {
 
     await CheatingLog.insertMany(docs);
 
-    // Update in-memory violation counter
-    const configKeyMap = {
-        'tab_switch': 'tabSwitch',
-        'blur': 'windowBlur',
-        'copy': 'copyPaste',
-        'cut': 'copyPaste',
-        'paste': 'copyPaste',
-        'right_click': 'rightClick',
-        'print_screen': 'printScreen',
-        'devtools': 'devTools',
-        'forbidden_key': 'forbiddenKeys',
-        'fullscreen_exit': 'windowBlur',
-        'split_screen': 'windowBlur'
-    };
-
-    // Check for immediate suspension events (PC Fullscreen exit or mobile split screen)
-    const hasImmediateSuspendEvent = batch.some(e => e.eventType === 'fullscreen_exit' || e.eventType === 'split_screen');
+    // Update in-memory violation counter using unified quota
+    const allowedEventTypes = getEnabledViolationTypes(session);
+    const limit = getMaxCheatEvents(session);
 
     // Count events that are violations
-    const violationEvents = batch.filter(e => {
-        const configKey = configKeyMap[e.eventType];
-        return isCheatTypeEnabled(session, configKey);
-    });
+    const violationEvents = batch.filter(e => allowedEventTypes.includes(e.eventType));
     let suspendStatus = null;
-    let shouldSuspend = hasImmediateSuspendEvent;
+    let shouldSuspend = false;
+    let currentCount = cheatTracker.get(session._id.toString(), req.user._id.toString());
 
     if (violationEvents.length > 0) {
-        const currentCount = await cheatTracker.increment(
+        currentCount = await cheatTracker.increment(
             session._id.toString(),
             req.user._id.toString(),
-            violationEvents.length
+            violationEvents.length,
+            { alreadyPersisted: true, allowedEventTypes }
         );
 
-        const limit = (session.maxCheatEvents === undefined || session.maxCheatEvents === null) ? 1 : session.maxCheatEvents;
-
-        if (limit > 0 && currentCount >= limit) {
-            shouldSuspend = true;
-        }
+        shouldSuspend = shouldSuspendForCount(currentCount, limit);
     }
 
     if (shouldSuspend) {
@@ -1498,7 +1469,12 @@ const logCheatEventBatch = asyncHandler(async (req, res) => {
     });
 
     cheatLogCache.del('cheat_logs_' + session._id);
-    res.status(201).json({ inserted: docs.length, suspendStatus });
+    res.status(201).json({
+        inserted: docs.length,
+        suspendStatus,
+        violationCount: currentCount,
+        maxCheatEvents: limit,
+    });
 });
 
 // Sessions also close while no teacher page is open.  The database query makes
