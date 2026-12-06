@@ -93,13 +93,17 @@ const EditExam = () => {
             return div.textContent || div.innerText || '';
         };
         const rows = questions.map((q) => {
-            const type = q.type === 'text' ? 'อัตนัย' : q.type === 'checkbox' ? 'checkbox' : 'ปรนัย';
+            const type = q.type === 'text'
+                ? (q.gradingMode === 'manual' ? 'อัตนัยตรวจเอง' : 'อัตนัย')
+                : q.type === 'checkbox' ? 'checkbox' : 'ปรนัย';
             const prompt = stripHTML(q.prompt);
             const opts = [0, 1, 2, 3].map(i => q.choices?.[i]?.label || '');
             // Convert letters to 1-based numbers (pipe-separated for checkbox), or export essay ground truth
             let correctNum = '';
             if (q.type === 'text') {
-                correctNum = q.aiGrading?.groundTruths?.[0] || '';
+                correctNum = q.gradingMode === 'manual'
+                    ? (q.correctAnswer || '')
+                    : (q.aiGrading?.groundTruths?.[0] || '');
             } else {
                 correctNum = String(q.correctAnswer || '')
                     .split(',')

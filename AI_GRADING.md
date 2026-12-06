@@ -26,6 +26,8 @@
 - สถานะ attempt เป็น `awaiting-teacher` จนกว่าอาจารย์จะให้คะแนนครบทุกข้อ นักศึกษายังไม่เห็นคะแนนรวมในช่วงนี้
 - อาจารย์ให้คะแนนที่หน้าตรวจคำตอบ (`PATCH /api/grading/:attemptId/questions/:questionId/manual-score` body `{ score, reason? }`) คะแนนต้องอยู่ระหว่าง 0 ถึงคะแนนเต็มของข้อ และแก้ซ้ำได้
 - ทุกครั้งที่ให้คะแนนบันทึกใน `gradingreviewlogs` (`action: "manual-scored"`) และคำนวณคะแนนรวมใหม่ (ปรนัย + AI + อาจารย์ให้คะแนน)
+- ข้อที่นักศึกษาไม่ได้ตอบ (ว่าง/มีแต่ช่องว่าง) ระบบให้ 0 คะแนนอัตโนมัติตอนส่ง (`status: "completed"`, rule `blank-answer-auto-zero`) อาจารย์แก้คะแนนทีหลังได้
+- นำเข้า/ส่งออก CSV: ใช้ QuestionType เป็น `อัตนัยตรวจเอง` (หรือ `manual`) คอลัมน์ CorrectAnswer คือแนวคำตอบ (ไม่บังคับ) และ Points คือคะแนนเต็ม
 - ข้อสอบเดิมไม่ได้รับผลกระทบ (เอกสารเก่าไม่มี `gradingMode` จะถือเป็น `ai`)
 
 ## Environment variables

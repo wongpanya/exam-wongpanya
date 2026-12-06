@@ -34,6 +34,16 @@ const createDefaultQuestion = () => ({
 
 const normalizeImportedQuestion = (question) => {
     const points = Number(question.points) || 1;
+    if (question.type === 'text' && question.gradingMode === 'manual') {
+        return {
+            ...question,
+            choices: [],
+            correctAnswer: question.correctAnswer || '',
+            points,
+            gradingMode: 'manual',
+            aiGrading: question.aiGrading || createDefaultAiGrading(points),
+        };
+    }
     if (question.type !== 'text') {
         return { ...createDefaultQuestion(), ...question, gradingMode: 'exact' };
     }
@@ -53,6 +63,7 @@ const CSV_TEMPLATE_ROWS = [
     ['QuestionType', 'Prompt', 'Option1', 'Option2', 'Option3', 'Option4', 'CorrectAnswer', 'Points', 'GroundTruths', 'Rubrics', 'KeyConcepts'],
     ['ปรนัย', 'เมืองหลวงของประเทศไทยคือเมืองใด?', 'เชียงใหม่', 'กรุงเทพมหานคร', 'ภูเก็ต', 'ขอนแก่น', '2', '1', '', '', ''],
     ['checkbox', 'ข้อใดจัดเป็นสีแม่สี (เลือกได้หลายข้อ)?', 'แดง', 'เขียว', 'น้ำเงิน', 'เหลือง', '1|3|4', '2', '', '', ''],
+    ['อัตนัยตรวจเอง', 'จงแสดงความคิดเห็นเกี่ยวกับการใช้ AI ในการเรียน (อาจารย์ตรวจและให้คะแนนเอง)', '', '', '', '', 'แนวคำตอบ/เกณฑ์ให้คะแนน (ไม่บังคับ อาจารย์เห็นเท่านั้น)', '5', '', '', ''],
     ['อัตนัย', 'อธิบายกระบวนการสังเคราะห์ด้วยแสงของพืชโดยสังเขป', '', '', '', '', '', '5', '["พืชใช้พลังงานแสงเพื่อเปลี่ยนน้ำและคาร์บอนไดออกไซด์เป็นน้ำตาลกลูโคสและออกซิเจน","การสังเคราะห์ด้วยแสงเป็นกระบวนการที่พืชใช้คลอโรฟิลล์ดูดกลืนแสงเพื่อเปลี่ยนน้ำและก๊าซคาร์บอนไดออกไซด์เป็นอาหารและออกซิเจน"]', '[{"title":"สารตั้งต้นและพลังงาน","description":"กล่าวถึงพลังงานแสง คลอโรฟิลล์ น้ำ และคาร์บอนไดออกไซด์","score":3},{"title":"ผลผลิตของกระบวนการ","description":"กล่าวถึงน้ำตาลกลูโคสและก๊าซออกซิเจน","score":2}]', '["พลังงานแสง","น้ำ","คาร์บอนไดออกไซด์","น้ำตาลกลูโคส","ออกซิเจน","คลอโรฟิลล์","การสังเคราะห์ด้วยแสง"]'],
     ['อัตนัย', 'อธิบายความแตกต่างระหว่าง Deep Learning และ Machine Learning', '', '', '', '', '', '10', '["Machine Learning เป็นสาขาหนึ่งของ AI ที่เรียนรู้รูปแบบจากข้อมูล ส่วน Deep Learning เป็นส่วนหนึ่งของ Machine Learning ที่ใช้โครงข่ายประสาทเทียมหลายชั้น (Deep Neural Networks)","Deep Learning สามารถเรียนรู้ Feature Representation ได้โดยอัตโนมัติจากข้อมูลดิบ ขณะที่ Machine Learning ทั่วไปต้องอาศัยการสกัด Feature Engineering โดยมนุษย์","Deep Learning ต้องการข้อมูลขนาดใหญ่และพลังประมวลผลสูง เหมาะกับงานด้าน Computer Vision และ Natural Language Processing"]', '[{"title":"ความสัมพันธ์ระดับแนวคิด","description":"อธิบายความสัมพันธ์ว่า Deep Learning เป็นซับเซตของ Machine Learning","score":3},{"title":"โครงสร้างการทำงาน","description":"กล่าวถึงการใช้โครงข่ายประสาทเทียมหลายชั้น (Deep Neural Networks)","score":3},{"title":"Feature Engineering","description":"เปรียบเทียบการสกัด Feature อัตโนมัติกับ Manual Feature Engineering","score":2},{"title":"การประยุกต์ใช้งานและข้อจำกัด","description":"ยกตัวอย่างงานที่เหมาะสมและทรัพยากรที่ต้องใช้ เช่น ข้อมูลขนาดใหญ่","score":2}]', '["Machine Learning","Deep Learning","Artificial Intelligence","Neural Network","Feature Learning","Feature Engineering","Computer Vision"]'],
 ];
@@ -137,10 +148,24 @@ function parseCSVToQuestions(csvText) {
         const type = rawType?.trim();
         const isText = type === 'อัตนัย' || type?.toLowerCase() === 'text';
         const normalizedType = type?.toLowerCase();
+        // Teacher-graded essay: no AI, no rubric; CorrectAnswer is an optional reference answer.
+        const isManualText = ['อัตนัยตรวจเอง', 'อัตนัย (ตรวจเอง)', 'อัตนัย (อาจารย์ตรวจเอง)', 'อาจารย์ตรวจเอง', 'manual', 'text-manual', 'text_manual']
+            .includes(normalizedType);
         const isCheckbox = ['checkbox', 'check box', 'หลายคำตอบ', 'เลือกได้หลายข้อ', 'เช็กบ็อกซ์', 'เช็คบ็อกซ์']
             .includes(normalizedType);
 
-        if (isText) {
+        if (isManualText) {
+            const points = Number(rawPoints) || 1;
+            questions.push({
+                type: 'text',
+                prompt: prompt || '',
+                choices: [],
+                correctAnswer: rawCorrect || '',
+                points,
+                gradingMode: 'manual',
+                aiGrading: createDefaultAiGrading(points),
+            });
+        } else if (isText) {
             let groundTruths = [];
             const gtTrimmed = rawGroundTruths.trim();
             if (gtTrimmed.startsWith('[') && gtTrimmed.endsWith(']')) {
