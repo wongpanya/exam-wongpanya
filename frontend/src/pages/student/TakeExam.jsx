@@ -2,7 +2,6 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import api from '../../config/api';
 import { useDialog } from '../../components/DialogProvider';
-import { useToast } from '../../components/ToastProvider';
 import useAntiCheat, { enterFullscreen, exitFullscreen, isMobileOrTabletDevice } from '../../hooks/useAntiCheat';
 import { getViolationLabel } from '../../utils/antiCheatHelpers';
 import { sanitizeHtml } from '../../utils/sanitizeHtml';
@@ -33,7 +32,6 @@ const TakeExam = () => {
     const { examId } = useParams();
     const navigate = useNavigate();
     const { showAlert } = useDialog();
-    const { toast } = useToast();
     const [exam, setExam] = useState(null);
     const [sessionInfo, setSessionInfo] = useState(null);
     const [answers, setAnswers] = useState({});
@@ -94,26 +92,22 @@ const TakeExam = () => {
 
         let message;
         let variant = 'warning';
-        let duration = 5000;
 
         if (limit > 0) {
             const remaining = Math.max(0, limit - count);
             if (remaining > 0) {
                 message = `แจ้งเตือน (${count}/${limit}): ตรวจพบ "${label}" — เหลือโอกาสอีก ${remaining} ครั้ง ก่อนถูกระงับการสอบ`;
                 variant = remaining <= 1 ? 'error' : 'warning';
-                duration = 6000;
             } else {
                 message = `แจ้งเตือน (${count}/${limit}): ตรวจพบ "${label}" — ครบเกณฑ์ที่กำหนด กำลังระงับการสอบ`;
                 variant = 'error';
-                duration = 6000;
             }
         } else {
             message = `แจ้งเตือน: ตรวจพบ "${label}" — พฤติกรรมนี้ถูกบันทึกไว้ในรายงานคุมสอบ`;
         }
 
-        toast({ message, variant, duration });
         setActiveWarningBanner({ message, variant, eventType, count, limit });
-    }, [isMobile, toast]);
+    }, [isMobile]);
 
     // Anti-cheat hook
     const {
@@ -863,28 +857,28 @@ const TakeExam = () => {
                         </div>
                     </div>
                 </div>
-            </div>
 
-            {activeWarningBanner && !suspended && (
-                <div className={`rounded-xl border px-4 py-3 flex items-center justify-between gap-3 ${
-                    activeWarningBanner.variant === 'error'
-                        ? 'bg-red-50 border-red-200 text-red-800'
-                        : 'bg-amber-50 border-amber-200 text-amber-800'
-                }`}>
-                    <div className="flex items-center gap-2.5 text-xs sm:text-sm font-medium">
-                        <AlertTriangle size={18} className={activeWarningBanner.variant === 'error' ? 'text-red-600 shrink-0' : 'text-amber-600 shrink-0'} />
-                        <span>{activeWarningBanner.message}</span>
+                {activeWarningBanner && !suspended && (
+                    <div className={`max-w-5xl mx-auto mt-2.5 rounded-lg border px-3.5 py-2 flex items-center justify-between gap-3 ${
+                        activeWarningBanner.variant === 'error'
+                            ? 'bg-red-50 border-red-200 text-red-800'
+                            : 'bg-amber-50 border-amber-200 text-amber-800'
+                    }`}>
+                        <div className="flex items-center gap-2 text-xs sm:text-sm font-medium">
+                            <AlertTriangle size={16} className={activeWarningBanner.variant === 'error' ? 'text-red-600 shrink-0' : 'text-amber-600 shrink-0'} />
+                            <span>{activeWarningBanner.message}</span>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => setActiveWarningBanner(null)}
+                            className="p-1 rounded-lg hover:bg-black/5 transition shrink-0 cursor-pointer"
+                            aria-label="ปิดการแจ้งเตือน"
+                        >
+                            <X size={15} />
+                        </button>
                     </div>
-                    <button
-                        type="button"
-                        onClick={() => setActiveWarningBanner(null)}
-                        className="p-1 rounded-lg hover:bg-black/5 transition shrink-0 cursor-pointer"
-                        aria-label="ปิดการแจ้งเตือน"
-                    >
-                        <X size={16} />
-                    </button>
-                </div>
-            )}
+                )}
+            </div>
 
             {error && (
                 <div className="bg-red-50 border border-red-200 rounded-lg p-3">

@@ -1,6 +1,13 @@
 import { io } from 'socket.io-client';
 
-const SOCKET_URL = (import.meta.env.VITE_API_URL || 'http://localhost:5001/api').replace('/api', '');
+const rawApiUrl = import.meta.env.VITE_API_URL;
+const isLocalHostPage = typeof window !== 'undefined' && ['localhost', '127.0.0.1'].includes(window.location.hostname);
+const pointsToLocalApi = !rawApiUrl || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/.test(rawApiUrl);
+const useViteProxy = import.meta.env.DEV && !isLocalHostPage && pointsToLocalApi;
+
+const SOCKET_URL = useViteProxy
+    ? window.location.origin
+    : (rawApiUrl || 'http://localhost:5001/api').replace('/api', '');
 
 let socket = null;
 

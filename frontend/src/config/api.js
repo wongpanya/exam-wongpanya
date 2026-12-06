@@ -1,7 +1,12 @@
 import axios from 'axios';
 
+const rawApiUrl = import.meta.env.VITE_API_URL;
+const isLocalHostPage = typeof window !== 'undefined' && ['localhost', '127.0.0.1'].includes(window.location.hostname);
+const pointsToLocalApi = !rawApiUrl || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/.test(rawApiUrl);
+const useViteProxy = import.meta.env.DEV && !isLocalHostPage && pointsToLocalApi;
+
 const api = axios.create({
-    baseURL: import.meta.env.VITE_API_URL || 'http://localhost:5001/api',
+    baseURL: useViteProxy ? '/api' : (rawApiUrl || 'http://localhost:5001/api'),
     headers: {
         'Content-Type': 'application/json',
     },
