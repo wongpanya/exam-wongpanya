@@ -19,6 +19,7 @@ const {
 const { getIO } = require('../config/socket');
 const { prepareAttemptGrading } = require('../services/grading/gradingService');
 const { isScoreFinal } = require('../services/grading/attemptScoreService');
+const { buildUnfinalizedAttemptsFilter } = require('../utils/attemptFinalization');
 const { wakeGradingWorker } = require('../services/grading/gradingWorker');
 const { examCache, attemptsCache, cheatLogCache, historyCache } = require('../utils/cache');
 const { getLatestSession, invalidateSessionCache } = require('../utils/sessionCache');
@@ -117,18 +118,10 @@ const finishExamSession = async (session, { requestedBy = null } = {}) => {
 
     // Auto-finalize all attempts:
     // - In-progress attempts: change to 'submitted' + grade + compute score
-    // - Suspended or submitted attempts that have never been prepared for grading (gradingStatus is missing or not-required with null score)
-    const attemptsToProcess = await ExamAttempt.find({
-        session: session._id,
-        $or: [
-            { status: 'in-progress' },
-            {
-                status: { $in: ['suspended', 'submitted'] },
-                gradingStatus: { $in: [null, undefined] },
-                score: null,
-            },
-        ]
-    }).select('-answerHistory -choiceOrder -questionOrder');
+    // - Suspended or submitted attempts that have never been prepared for grading (gradingStatus is missing or the 'not-required' default, with null score)
+    const attemptsToProcess = await ExamAttempt.find(
+        buildUnfinalizedAttemptsFilter(session._id)
+    ).select('-answerHistory -choiceOrder -questionOrder');
 
     if (attemptsToProcess.length > 0) {
         const examData = await Exam.findById(session.exam).select('questions.questionId');
